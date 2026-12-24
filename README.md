@@ -137,7 +137,7 @@ Turn on two-step login under *My login*. You can require it for everybody under 
 
 ## Connect WordPress
 
-**Any hosting:** choose *With our plugin* when you add or edit the website. Download the plugin there, install it in WordPress, and copy the secret from *Settings > SiteWatchBoard*. Nobody can change anything through the plugin. It is not in the plugin directory of WordPress, so it does not update itself: SiteWatchBoard tells you when there is a new version. Upload it the same way.
+**Any hosting:** choose *With our plugin* when you add or edit the website. Download the plugin there (it is also on the page of every [release](https://github.com/web-for-small/sitewatchboard/releases)), install it in WordPress, and copy the secret from *Settings > SiteWatchBoard*. Nobody can change anything through the plugin. It is not in the plugin directory of WordPress, so it does not update itself: SiteWatchBoard tells you when there is a new version. Upload it the same way.
 
 **Reports from your hosting:** open *Hosting* and add the account. You get a small script and a line for a cron job. The hosting then sends its figures once a day: disk use, visits, server errors and login attempts, and WordPress details too if WP-CLI is there. SiteWatchBoard needs no login to your hosting. The script finds the websites of a cPanel account by itself. On other Linux servers you write them into the script.
 

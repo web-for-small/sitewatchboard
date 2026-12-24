@@ -53,3 +53,23 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  # the files people can download on the page of a release
+  files:
+    needs: image
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: |
+          mkdir out
+          git archive --format=zip --prefix="sitewatchboard-${TAG#v}/" -o "out/sitewatchboard-app-${TAG#v}.zip" HEAD
+          git archive --format=zip -o out/sitewatchboard-connector.zip HEAD:connectors sitewatchboard-connector
+          cp compose.yaml out/
+          cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - run: gh release upload "$TAG" out/* --clobber --repo "$GITHUB_REPOSITORY"

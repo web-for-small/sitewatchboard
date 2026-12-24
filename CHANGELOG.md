@@ -4,6 +4,11 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.9.1 - 2026-12-24
+
+### New
+- Every release has its files to download: the app (`sitewatchboard-app-*.zip`), the WordPress plugin (`sitewatchboard-connector.zip`, upload it in WordPress as it is), `compose.yaml` for a new installation, and checksums.
+
 ## 1.9.0 - 2026-12-24
 
 WordPress plugin 1.1.0 belongs to this version. Please upload it again on your websites: the old one still works, but does not know the new values.
