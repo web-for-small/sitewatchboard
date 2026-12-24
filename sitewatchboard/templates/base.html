@@ -11,16 +11,20 @@
 </head>
 <body{% block body %}{% endblock %}>
 <header><div class="hd">
-<h1><a href="{{ url_for('index') if logged_in else '#' }}">{{ board_name }}</a></h1>
+<h1><a href="{{ url_for('index') if me else '#' }}">{{ board_name }}</a></h1>
 {% block state %}{% endblock %}
-{% if logged_in %}
+{% if me %}
 <nav>
-<a class="btn primary" href="{{ url_for('monitor_new') }}">Add website</a>
+{% if me.admin %}<a class="btn primary" href="{{ url_for('monitor_new') }}">Add website</a>{% endif %}
 <a href="{{ url_for('index') }}">Dashboard</a>
+{% if me.admin %}
 <a href="{{ url_for('alerts') }}">Alerts</a>
 <a href="{{ url_for('hosting') }}">Hosting</a>
 <a href="{{ url_for('archive') }}">Archive</a>
+<a href="{{ url_for('users') }}">Users</a>
 <a href="{{ url_for('settings') }}">Settings</a>
+{% endif %}
+<a href="{{ url_for('account') }}" title="{{ me.name }}">My login</a>
 <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><button class="link">Log out</button></form>
 </nav>
 {% endif %}

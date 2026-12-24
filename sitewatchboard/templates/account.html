@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">My login</h2>
+<p>You are logged in as <b>{{ me.name }}</b>{{ " (administrator)" if me.admin }}.</p>
+{% if must %}<p class="flash warn">Two-step login is required here. Set it up to continue.</p>{% endif %}
+<h2 id="two-step">Two-step login</h2>
+{% if me.two_step %}
+<p>On. After your password you type a code from your authenticator app. {{ left }} recovery code{{ "s are" if left != 1 else " is" }} left.</p>
+<form method="post" action="{{ url_for('two_step') }}" class="form">{{ ui.csrf_field() }}
+{{ ui.field("current", "Current password", type="password", required=true, extra='autocomplete="current-password"') }}
+<div class="actions"><button class="btn" name="action" value="codes">Make new recovery codes</button><button class="btn danger" name="action" value="off">Turn off</button></div></form>
+{% else %}
+<p>Off. With it, a stolen password alone is not enough to log in. You need an authenticator app, for example the Passwords app on an iPhone or Google Authenticator.</p>
+<form method="post" action="{{ url_for('two_step') }}" class="form">{{ ui.csrf_field() }}
+{{ ui.field("current", "Current password", type="password", required=true, extra='autocomplete="current-password"') }}
+<div class="actions"><button class="btn primary" name="action" value="start">Set up two-step login</button></div></form>
+{% endif %}
+<h2 id="password">Password</h2>
+<form method="post" action="{{ url_for('password') }}" class="form">{{ ui.csrf_field() }}
+{{ ui.field("current", "Current password", type="password", required=true, extra='autocomplete="current-password"') }}
+{{ ui.field("password", "New password", type="password", hint="At least 10 characters", required=true, extra='minlength="10" autocomplete="new-password"') }}
+{{ ui.field("repeat", "New password again", type="password", required=true, extra='autocomplete="new-password"') }}
+<div class="actions"><button class="btn">Change password</button></div></form>
+{% endblock %}

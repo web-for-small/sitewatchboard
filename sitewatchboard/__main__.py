@@ -1,8 +1,10 @@
-"""Start the app, or run one of the small commands: healthcheck, reset-password."""
+"""Start the app, or run one of the small commands: healthcheck, reset-password, import-kuma."""
 import os
 import secrets
+import shutil
 import signal
 import sys
+import tempfile
 import urllib.request
 
 from werkzeug.security import generate_password_hash
@@ -33,7 +35,7 @@ def serve():
     folder = data_dir()
     db = Database(os.path.join(folder, "sitewatchboard.db"))
     engine = Engine(db, folder)
-    code = None if db.get("username") else new_setup_code()
+    code = None if db.one("SELECT 1 FROM users") else new_setup_code()
     app = create_app(db, engine, code)
     host, port = os.environ.get("SWB_HOST", "0.0.0.0"), int(os.environ.get("SWB_PORT", "8080"))
     # proxy headers are handled (or ignored) by the app itself, see SWB_PROXY
@@ -63,18 +65,46 @@ def healthcheck():
 
 
 def reset_password():
+    """reset-password [user name]; without a name it is the first administrator"""
+    from .accounts import new_stamp
+
     db = Database(os.path.join(data_dir(), "sitewatchboard.db"))
-    if not db.get("username"):
-        print("There is no login yet. Open the app and use the setup code from the log.")
+    name = " ".join(sys.argv[2:])
+    user = db.one("SELECT * FROM users WHERE username=?", (name,)) if name else db.one("SELECT * FROM users WHERE role='admin' ORDER BY id")
+    if not user:
+        print(f"There is no user named {name}." if name else "There is no login yet. Open the app and use the setup code from the log.")
         return 1
     password = secrets.token_urlsafe(12)
-    db.set(password_hash=generate_password_hash(password), session_epoch=db.get("session_epoch") + 1)
-    print(f"User name: {db.get('username')}\nNew password: {password}\nChange it under Settings after you log in.")
+    db.run("UPDATE users SET password_hash=?, stamp=?, totp_secret='', totp_step=0, recovery='[]', invite='', invite_until=0 WHERE id=?", (generate_password_hash(password), new_stamp(), user["id"]))
+    print(f"User name: {user['username']}\nNew password: {password}\nChange it under My login after you log in." + ("\nTwo-step login was turned off. Please set it up again." if user["totp_secret"] else ""))
+    return 0
+
+
+def import_kuma():
+    """import-kuma [--no-jobs] <file, or - for standard input>"""
+    from .forms import FormError
+    from .kuma import load
+
+    names = [a for a in sys.argv[2:] if a != "--no-jobs"]
+    if len(names) != 1:
+        print("Use: import-kuma [--no-jobs] kuma-copy.db   (or - to read it from standard input)")
+        return 2
+    db = Database(os.path.join(data_dir(), "sitewatchboard.db"))
+    with tempfile.NamedTemporaryFile(suffix=".db") as copy:
+        if names[0] == "-":
+            shutil.copyfileobj(sys.stdin.buffer, copy)
+            copy.flush()
+        try:
+            added, skipped, notes = load(db, copy.name if names[0] == "-" else names[0], jobs="--no-jobs" not in sys.argv)
+        except FormError as e:
+            print(e)
+            return 1
+    print(f"{added} added, {skipped} already here.", *notes, sep="\n")
     return 0
 
 
 def main():
-    commands = {"serve": serve, "healthcheck": healthcheck, "reset-password": reset_password}
+    commands = {"serve": serve, "healthcheck": healthcheck, "reset-password": reset_password, "import-kuma": import_kuma}
     name = sys.argv[1] if len(sys.argv) > 1 else "serve"
     if name in ("version", "--version"):
         print(__version__)

@@ -132,3 +132,4 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0b0f14;border:1px so
 .detail dl{grid-template-columns:fit-content(75%) 1fr}.detail dt,.detail dd,.card dd{overflow-wrap:anywhere;min-width:0}.card h3 a{color:var(--txt);overflow:hidden;text-overflow:ellipsis}.card .strip{margin:0 0 10px}
 .card dl dd{text-align:left}.cnt a{margin:0}
 @media (max-width:640px){nav{margin-left:0;gap:8px 14px}.pair{grid-template-columns:1fr;gap:0}.grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.detail{grid-template-columns:minmax(0,1fr)}}
+.qr svg{display:block;border-radius:8px;max-width:100%;height:auto}

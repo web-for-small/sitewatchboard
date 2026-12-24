@@ -1,5 +1,7 @@
 # SiteWatchBoard
 
+**Beta.** It works and is tested, but it is young. [What changed](CHANGELOG.md)
+
 Website monitoring you host yourself. One dashboard shows whether your websites are up, how fast they are, and what needs your attention. Your phone tells you when something breaks.
 
 ![The dashboard with example websites](docs/dashboard.png)
@@ -50,7 +52,15 @@ SWB_PROXY=1
 
 Run `docker compose up -d` again and open `https://monitor.example.com`. The certificate is made and renewed for you.
 
-Do you already have a web server such as Caddy, nginx or Traefik? Leave out the first two lines and forward your domain to `127.0.0.1:8080`. Your web server must set `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`.
+Do you already have a web server such as Caddy, nginx or Traefik? Leave out the first two lines and forward your domain to `127.0.0.1:8080`. Your web server must set `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`. Caddy does this on its own:
+
+```
+monitor.example.com {
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+If Cloudflare is in front of your web server, pass on the visitor's address, otherwise the login limit counts Cloudflare and not the visitor. In Caddy, put `header_up X-Forwarded-For {header.CF-Connecting-IP}` inside `reverse_proxy`. Only do this if your server accepts web traffic from Cloudflare alone.
 
 ### Update
 
@@ -58,7 +68,30 @@ Do you already have a web server such as Caddy, nginx or Traefik? Leave out the 
 docker compose pull && docker compose up -d
 ```
 
-The database is copied before an update changes its layout.
+The database is copied before an update changes its layout. [CHANGELOG.md](CHANGELOG.md) says what is new.
+
+### Coming from Uptime Kuma?
+
+This brings over websites, ports, push monitors with their addresses, folders and history. Kuma can keep running. Create your login first, then:
+
+```sh
+sqlite3 /path/to/kuma/data/kuma.db ".backup kuma-copy.db"
+docker compose exec -T app python -m sitewatchboard import-kuma - < kuma-copy.db
+rm kuma-copy.db
+```
+
+Notification settings and other kinds of checks are not imported. Add `--no-jobs` before the `-` to leave out push monitors.
+
+## Users
+
+Under *Users* you can give other people a login, for example the owner of a website.
+
+- **Limited** users see only the websites and jobs you pick. You can also let them start a check, pause, or change the name, the interval and the text that must be on the page. They never see settings, alerts, hosting accounts, secrets or other users.
+- **Administrators** see and change everything.
+
+You get an invitation link to send to the person. They choose their own password with it. The link works once, for 7 days.
+
+Turn on two-step login under *My login*. You can require it for everybody under *Settings*.
 
 ## Connect WordPress
 
@@ -90,10 +123,11 @@ These go into `.env`. All are optional.
 
 ## Good to know
 
-- **Lost password:** `docker compose exec app python -m sitewatchboard reset-password`
-- **Move to another server:** *Settings* has an export and import of your list. To move the history too, stop the app and copy the `data` volume.
+- **Lost password:** `docker compose exec app python -m sitewatchboard reset-password`. Add a user name for somebody other than the first administrator. This also turns off their two-step login.
+- **Move to another server:** *Settings* has an export and import of your list. To move the history and users too, stop the app and copy the `data` volume.
 - **If this server itself dies**, it cannot tell you. Put a free check from a service such as [healthchecks.io](https://healthchecks.io) under *Settings > Outside watchdog address*.
-- One login, one language (English) and no public status page for now.
+- All alerts go to the administrators' alert channels. Limited users do not get alerts.
+- One language (English) and no public status page for now.
 - It sends no usage data. It contacts your websites, DNS, domain registries (rdap.org and whois), two spam blacklists, your alert service, and Google if you add a key.
 
 ## Help and changes

@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">{{ "Invitation for" if fresh else "New password for" }} {{ name }}</h2>
+<p>Send this link to {{ name }}. They choose their own password with it. It works once, for 7 days, and is not shown again.</p>
+<pre>{{ link }}</pre>
+{% if not fresh %}<p>The old password keeps working until the link is used.</p>{% endif %}
+<div class="actions"><a class="btn primary" href="{{ url_for('users') }}">Done</a></div>
+{% endblock %}

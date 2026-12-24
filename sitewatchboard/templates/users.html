@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">Users</h2><p>Give a website owner a login that shows only their own websites.</p>
+<div class="actions"><a class="btn primary" href="{{ url_for('user_new') }}">Add user</a></div>
+{% for r in users %}{% set u = r.u %}<div class="box item"><h3>{{ u.username }}{{ " (you)" if u.id == me.id }}</h3>
+<p>{% if u.role == "admin" %}Administrator: sees and changes everything{% else %}Sees {{ "all websites and jobs" if u.all_monitors else r.count ~ " website" ~ ("s" if r.count != 1) ~ " or jobs" if r.count != 1 else "1 website or job" }}{% if r.actions %}. May: {{ r.actions|join("; ")|lower }}{% else %}, can only look{% endif %}{% endif %}<br>
+{% if r.invited %}{{ "The invitation has expired" if r.expired else "Invited, no password yet" }}{% else %}Last login {{ r.last }}{% endif %} · two-step login {{ "on" if u.totp_secret else "off" }}</p>
+<div class="actions"><a class="btn" href="{{ url_for('user_edit', user_id=u.id) }}">Edit</a>
+{% if u.id != me.id %}{{ ui.action(url_for("user_action", user_id=u.id, action="link"), "New invitation" if r.invited else "New password link") }}
+{% if not r.invited %}{{ ui.action(url_for("user_action", user_id=u.id, action="logout"), "Log out everywhere") }}{% endif %}
+{% if u.totp_secret %}{{ ui.action(url_for("user_action", user_id=u.id, action="no-two-step"), "Turn off two-step login") }}{% endif %}
+<form method="post" action="{{ url_for('user_action', user_id=u.id, action='delete') }}" class="inline">{{ ui.csrf_field() }}<label class="check"><input type="checkbox" name="sure" required> <span>Sure</span></label><button class="btn danger">Delete</button></form>{% endif %}</div></div>{% endfor %}
+{% endblock %}

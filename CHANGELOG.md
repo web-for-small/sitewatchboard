@@ -1,0 +1,35 @@
+# Changelog
+
+SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backup of your data and read this page before you update.
+
+Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
+
+## 1.2.0 - 2026-12-24
+
+### New
+- Several users. Administrators see and change everything. Limited users see only the websites and jobs you choose, so a website owner can follow their own site.
+- Permissions for limited users: check now, pause and resume, edit name, interval and required text. Without them they can only look.
+- Invitation links: people choose their own password. The link works once, for 7 days. The same kind of link replaces a lost password.
+- Two-step login with an authenticator app and recovery codes. Administrators can require it for everybody.
+- *Users* and *My login* pages. An administrator can log a person out on all devices.
+
+### Changed
+- The password form moved from *Settings* to *My login*.
+- A session ends 30 days after the login, also when the dashboard stays open.
+- `reset-password` accepts a user name and also turns off two-step login of that user.
+
+### Security
+- A successful login no longer clears the count of wrong logins from the same address.
+
+## 1.1.0 - 2026-12-24
+
+### New
+- `import-kuma` brings over websites, ports, push monitors, folders and history from Uptime Kuma.
+
+### Changed
+- README: how to put the app behind your own Caddy and behind Cloudflare.
+- The more urgent of SSL and domain expiry is shown first.
+
+## 1.0.0 - 2026-12-24
+
+First version: uptime, response time, daily health check, WordPress plugin, cPanel over SSH, backup and job reports, alerts by ntfy, email and webhook.

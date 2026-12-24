@@ -14,6 +14,7 @@
 {{ ui.field("psi_key", "Google PageSpeed key", type="password", hint="A key is stored. Leave empty to keep it." if has_psi else "Free. Search for: PageSpeed Insights API get a key.", extra='autocomplete="off"') }}
 {% if has_psi %}{{ ui.check("forget_psi", "Remove the stored key", false) }}{% endif %}
 {{ ui.field("watchdog_url", "Outside watchdog address", val("watchdog_url"), hint="Called every 5 minutes. A free service such as healthchecks.io can then warn you if this monitor itself stops.") }}
+{{ ui.check("require_two_step", "Everybody must use two-step login", form.require_two_step if form else setting("require_two_step"), "People without it are asked to set it up before they see anything.") }}
 <div class="actions"><button class="btn primary">Save</button></div></form>
 
 <h2 id="groups">Groups</h2>
@@ -21,14 +22,8 @@
 <form method="post" action="{{ url_for('groups') }}" class="inline">{{ ui.csrf_field() }}<input name="name" placeholder="New group" aria-label="New group" required maxlength="60"><button class="btn primary" name="action" value="add">Add group</button></form>
 
 <h2 id="data">Move to another server</h2>
-<form method="post" action="{{ url_for('export') }}" class="form">{{ ui.csrf_field() }}<p>The export has your websites, jobs, groups and hosting accounts. History and alert settings are not in it.</p>
+<form method="post" action="{{ url_for('export') }}" class="form">{{ ui.csrf_field() }}<p>The export has your websites, jobs, groups and hosting accounts. History, users and alert settings are not in it.</p>
 {{ ui.check("secrets", "Include plugin secrets and report addresses", false, "Then keep the file private.") }}<div class="actions"><button class="btn">Export</button></div></form>
 <form method="post" action="{{ url_for('import_') }}" enctype="multipart/form-data" class="form">{{ ui.csrf_field() }}<label class="field"><span>Import a list</span><input type="file" name="file" accept=".json,application/json" required></label><div class="actions"><button class="btn">Import</button></div></form>
 
-<h2 id="password">Password</h2>
-<form method="post" action="{{ url_for('password') }}" class="form">{{ ui.csrf_field() }}
-{{ ui.field("current", "Current password", type="password", required=true, extra='autocomplete="current-password"') }}
-{{ ui.field("password", "New password", type="password", hint="At least 10 characters", required=true, extra='minlength="10" autocomplete="new-password"') }}
-{{ ui.field("repeat", "New password again", type="password", required=true, extra='autocomplete="new-password"') }}
-<div class="actions"><button class="btn">Change password</button></div></form>
 {% endblock %}

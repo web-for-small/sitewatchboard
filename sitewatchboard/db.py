@@ -55,12 +55,25 @@ MIGRATIONS = [
     CREATE TABLE outbox (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
         message TEXT NOT NULL, created REAL NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next_try REAL NOT NULL);
     """,
+    # 2: several users
+    """
+    CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, password_hash TEXT NOT NULL DEFAULT '',
+        role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user')), all_monitors INTEGER NOT NULL DEFAULT 0, actions TEXT NOT NULL DEFAULT '[]',
+        stamp TEXT NOT NULL, totp_secret TEXT NOT NULL DEFAULT '', totp_step INTEGER NOT NULL DEFAULT 0, recovery TEXT NOT NULL DEFAULT '[]',
+        invite TEXT NOT NULL DEFAULT '', invite_until REAL NOT NULL DEFAULT 0, created REAL NOT NULL, last_login REAL);
+    CREATE TABLE user_monitors (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE, PRIMARY KEY (user_id, monitor_id));
+    INSERT INTO users (username, password_hash, role, stamp, created)
+        SELECT json_extract(n.value, '$'), json_extract(p.value, '$'), 'admin', lower(hex(randomblob(8))), unixepoch()
+        FROM settings n JOIN settings p ON p.key = 'password_hash' WHERE n.key = 'username' AND json_extract(n.value, '$') != '';
+    DELETE FROM settings WHERE key IN ('username', 'password_hash', 'session_epoch');
+    """,
 ]
 
 DEFAULTS = {
     "board_name": "SiteWatchBoard", "timezone": "UTC", "daily_time": "06:30", "public_url": "",
     "psi_key": "", "watchdog_url": "", "fails_to_alert": 3, "reminder_hours": 6,
-    "username": "", "password_hash": "", "session_epoch": 1,
+    "require_two_step": 0,
 }
 
 

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">Welcome, {{ name }}</h2>
+<p>Choose a password. Your user name is <b>{{ name }}</b>.</p>
+<form method="post" class="form">{{ ui.csrf_field() }}
+<input type="text" name="username" value="{{ name }}" autocomplete="username" hidden>
+{{ ui.field("password", "Password", type="password", hint="At least 10 characters", required=true, extra='minlength="10" autocomplete="new-password" autofocus') }}
+{{ ui.field("repeat", "Password again", type="password", required=true, extra='autocomplete="new-password"') }}
+<div class="actions"><button class="btn primary">Save and log in</button></div>
+</form>
+{% endblock %}

@@ -6,6 +6,7 @@ itsdangerous==2.2.0
 Jinja2==3.1.6
 MarkupSafe==3.0.4
 publicsuffixlist==1.1.2.20261224
+segno==1.6.6
 tzdata==2026.6
 waitress==3.0.2
 Werkzeug==3.1.9

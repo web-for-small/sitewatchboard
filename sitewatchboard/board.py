@@ -15,8 +15,9 @@ E = html.escape
 
 
 class Board:
-    def __init__(self, db, engine):
-        self.db, self.engine = db, engine
+    def __init__(self, db, engine, user=None):
+        self.db, self.engine, self.user = db, engine, user      # with a user: only what this person may see
+        self.scope = user.scope() if user else ""
         self.tz, self.now = db.tz(), time.time()
         self.today = dt.datetime.fromtimestamp(self.now, self.tz).date()
         self.days = [self.today - dt.timedelta(days=29 - i) for i in range(30)]
@@ -257,30 +258,31 @@ class Board:
     def outages(self, days=14, monitor_id=None, limit=30):
         where, args = (" AND o.monitor_id=?", (monitor_id,)) if monitor_id else ("", ())
         rows = self.db.all(f"""SELECT o.*, m.name FROM outages o JOIN monitors m ON m.id = o.monitor_id WHERE m.state != 'archived'
-                               AND (o.ended IS NULL OR o.ended >= ?){where} ORDER BY o.started DESC LIMIT {int(limit)}""", (self.now - days * 86400, *args))
+                               AND (o.ended IS NULL OR o.ended >= ?){where}{self.scope} ORDER BY o.started DESC LIMIT {int(limit)}""", (self.now - days * 86400, *args))
         return [{"id": r["monitor_id"], "name": r["name"], "started": self.local(r["started"]), "lasted": duration((r["ended"] or self.now) - r["started"]),
                  "open": r["ended"] is None, "reason": r["reason"], "note": r["note"]} for r in rows]
 
     def page(self):
-        monitors = self.db.all("SELECT * FROM monitors WHERE state != 'archived' ORDER BY name NOT LIKE '★%', name COLLATE NOCASE")
+        monitors = self.db.all(f"SELECT * FROM monitors m WHERE state != 'archived'{self.scope} ORDER BY name NOT LIKE '★%', name COLLATE NOCASE")
         sites = [self.site(m) for m in monitors if m["kind"] == "site"]
         cards = [self.card(m) for m in monitors if m["kind"] != "site"]
-        accounts = [self.account(c) for c in self.db.all("SELECT * FROM connections ORDER BY name")]
+        admin = not self.user or self.user.admin
+        accounts = [self.account(c) for c in self.db.all("SELECT * FROM connections ORDER BY name")] if admin else []
         groups = []
         for g in [*self.db.all("SELECT * FROM groups ORDER BY position, id"), None]:
             members = [s for s in sites if s["m"]["group_id"] == (g["id"] if g else None)]
-            if members or (g and sites):
+            if members or (g and sites and admin):
                 bad, warn = sum(s["state"] == "bad" for s in members), sum(s["state"] == "warn" for s in members)
                 note = " · ".join(t for t in (f"{len(members)} site{'s' if len(members) != 1 else ''}", f"{bad} with alarms" if bad else "", f"{warn} with notices" if warn else "") if t) if members else ""
-                groups.append({"name": g["name"] if g else "Other websites", "sites": members, "note": note})
+                groups.append({"name": g["name"] if g else "Other websites" if groups else "Websites", "sites": members, "note": note})
         attention = []
         for anchor, items in (("site", sites), ("card", cards), ("account", accounts)):
             for item in items:
                 attention += [{**a, "name": item["name"], "href": f"#{anchor}-{item['id']}"} for a in item["attention"]]
         attention.sort(key=lambda a: (a["rank"], a["name"].lower()))
-        me = self.self_card()
+        me = self.self_card() if admin else None
         live = [s for s in sites if not s["paused"]]
-        states = [x["state"] for x in [*live, *cards, *accounts, me]]
+        states = [x["state"] for x in [*live, *cards, *accounts, *([me] if me else [])]]
         bad, warn = states.count("bad"), states.count("warn")
         total = [d for s in live for d in s["days"]]
         speeds = [s["speed"] for s in live if s["speed"] is not None]
@@ -292,7 +294,7 @@ class Board:
                  ("Response now", f"{sorted(now_ms)[len(now_ms) // 2]:.0f} ms" if now_ms else "-", "typical website", "ok" if now_ms else "na"),
                  ("Updates waiting", str(updates), "WordPress, plugins and themes", "warn" if updates else "ok"),
                  ("PageSpeed mobile", f"{round(sum(speeds) / len(speeds))}" if speeds else "-", f"average, lowest {min(speeds)}" if speeds else "not measured", "na" if not speeds else "ok" if min(speeds) >= 90 else "warn")]
-        broken = [c["name"] for c in self.db.all("SELECT name FROM channels WHERE enabled=1 AND last_error != ''")]
+        broken = [c["name"] for c in self.db.all("SELECT name FROM channels WHERE enabled=1 AND last_error != ''")] if admin else []
         return {"groups": groups, "cards": cards, "accounts": accounts, "me": me, "attention": attention, "tiles": tiles, "outages": self.outages(),
                 "state": "bad" if bad else "warn" if warn else "ok", "summary": f"{bad} with problems" + (f" · {warn} with notices" if warn else "") if bad else f"All OK · {warn} with notices" if warn else "Everything is OK",
-                "broken_channels": broken, "no_channels": not self.db.one("SELECT 1 FROM channels WHERE enabled=1"), "updated": self.local(self.now), "empty": not monitors and not accounts}
+                "broken_channels": broken, "no_channels": admin and not self.db.one("SELECT 1 FROM channels WHERE enabled=1"), "updated": self.local(self.now), "empty": not monitors and not accounts}

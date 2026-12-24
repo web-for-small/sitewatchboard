@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 import zipfile
 import zoneinfo
@@ -14,15 +15,14 @@ import zoneinfo
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.middleware.proxy_fix import ProxyFix
-from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import __version__, forms, net, notify
+from . import __version__, accounts, forms, net, notify
 from .board import Board
 from .engine import check_port, check_site, duration
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONNECTORS = os.environ.get("SWB_CONNECTORS") or os.path.join(os.path.dirname(HERE), "connectors")
-OPEN_PAGES = {"login", "setup", "push", "healthz", "static"}
+OPEN_PAGES = {"login", "setup", "welcome"}
 CSP = ("default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; "
        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 
@@ -33,10 +33,13 @@ class Sessions(SecureCookieSessionInterface):
 
 
 class Limiter:
-    """Counts failures per address; in memory is enough for one process."""
+    """Counts attempts per address (or per given key); in memory is enough for one process.
+
+    An attempt is counted before the password is checked and given back when it was right,
+    so many requests at the same moment cannot slip through together."""
 
     def __init__(self, most, seconds):
-        self.most, self.seconds, self.seen = most, seconds, {}
+        self.most, self.seconds, self.seen, self.lock = most, seconds, {}, threading.Lock()
 
     @staticmethod
     def who():
@@ -46,18 +49,30 @@ class Limiter:
         except ValueError:
             return "?"
 
-    def blocked(self):
-        now, who = time.time(), self.who()
-        self.seen[who] = [t for t in self.seen.get(who, []) if now - t < self.seconds]
+    def _recent(self, key):
+        now = time.time()
         if len(self.seen) > 5000:
             self.seen = {k: v for k, v in self.seen.items() if v and now - v[-1] < self.seconds}
-        return len(self.seen.get(who, [])) >= self.most
+        self.seen[key] = [t for t in self.seen.get(key, []) if now - t < self.seconds]
+        return self.seen[key]
 
-    def fail(self):
-        self.seen.setdefault(self.who(), []).append(time.time())
+    def blocked(self, key=None):
+        with self.lock:
+            return len(self._recent(key or self.who())) >= self.most
 
-    def clear(self):
-        self.seen.pop(self.who(), None)
+    def take(self, key=None):
+        with self.lock:
+            recent = self._recent(key or self.who())
+            if len(recent) >= self.most:
+                return False
+            recent.append(time.time())
+            return True
+
+    def give_back(self, key=None):
+        with self.lock:
+            recent = self.seen.get(key or self.who())
+            if recent:
+                recent.pop()
 
 
 def secret_key(data_dir):
@@ -85,7 +100,7 @@ def create_app(db, engine, setup_code=None):
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops, x_host=hops)
     attempts, reports = Limiter(10, 900), Limiter(60, 60)
     app.setup_code = setup_code
-    dummy_hash = generate_password_hash(secrets.token_hex(8))
+    current_user, start_session = accounts.register(app, db, attempts, Limiter(10, 900))
 
     # ---------- every request ----------
     @app.before_request
@@ -93,17 +108,22 @@ def create_app(db, engine, setup_code=None):
         name = request.endpoint
         if name in ("static", "healthz", "push"):
             return None
-        g.user = db.get("username")
-        g.logged_in = bool(g.user) and session.get("epoch") == db.get("session_epoch")
-        if not g.user and name != "setup":
+        g.user = None
+        ready = db.one("SELECT 1 FROM users") is not None
+        if not ready and name != "setup":
             return redirect(url_for("setup"))
-        if g.user and not g.logged_in and name not in OPEN_PAGES:
+        g.user = current_user()
+        if ready and not g.user and name not in OPEN_PAGES:
             if request.method == "POST":
                 flash("Please log in again.", "bad")
             return redirect(url_for("login"))
+        if g.user and not g.user.admin and name not in accounts.LIMITED:
+            abort(404)
         if request.method == "POST" and not hmac.compare_digest(str(session.get("csrf", "-")), request.form.get("csrf", "")):
             flash("The page was open for too long. Please try again.", "bad")
-            return redirect(url_for(name) if name in ("login", "setup") else url_for("index"))
+            return redirect(request.path if name in OPEN_PAGES else url_for("index"))
+        if g.user and not g.user.two_step and name not in accounts.WITHOUT_TWO_STEP and db.get("require_two_step"):
+            return redirect(url_for("account"))
         return None
 
     @app.after_request
@@ -126,7 +146,7 @@ def create_app(db, engine, setup_code=None):
             private = not ipaddress.ip_address(local).is_global
         except ValueError:
             private = local == "localhost" or local.endswith((".local", ".lan", ".internal", ".home.arpa"))
-        return {"csrf": csrf, "board_name": db.get("board_name"), "logged_in": g.get("logged_in"), "version": __version__,
+        return {"csrf": csrf, "board_name": db.get("board_name"), "me": g.get("user"), "version": __version__,
                 "unsafe": not request.is_secure and not private, "duration": duration, "setting": db.get, "INTERVALS": forms.INTERVALS}
 
     @app.errorhandler(404)
@@ -141,20 +161,11 @@ def create_app(db, engine, setup_code=None):
 
     def find(monitor_id, *states):
         m = db.one("SELECT * FROM monitors WHERE id=?", (monitor_id,))
-        if not m or (states and m["state"] not in states):
+        if not m or not g.user.sees(m) or (states and m["state"] not in states):
             abort(404)
         return m
 
     # ---------- first start and login ----------
-    def set_password(password, repeat):
-        if len(password) < 10:
-            raise forms.FormError("The password needs at least 10 characters.")
-        if len(password) > 500:
-            raise forms.FormError("The password is too long.")
-        if password != repeat:
-            raise forms.FormError("The two passwords are different.")
-        return generate_password_hash(password)
-
     def zone(value):
         try:
             zoneinfo.ZoneInfo(value)
@@ -162,66 +173,38 @@ def create_app(db, engine, setup_code=None):
             raise forms.FormError("Choose a time zone from the list.") from None
         return value
 
-    def start_session():
-        session.clear()
-        session.permanent = True
-        session["epoch"] = db.get("session_epoch")
-
     @app.route("/setup", methods=["GET", "POST"])
     def setup():
-        if g.user:
+        if db.one("SELECT 1 FROM users"):
             return redirect(url_for("index"))
         if request.method == "POST":
             f = request.form
             try:
-                if attempts.blocked():
+                if not attempts.take():
                     raise forms.FormError("Too many wrong codes. Wait 15 minutes.")
                 typed = re.sub(r"[^A-Z0-9]", "", f.get("code", "").upper())
                 if not app.setup_code or not hmac.compare_digest(typed, app.setup_code.replace("-", "")):
-                    attempts.fail()
                     raise forms.FormError("The setup code is wrong. It is in the log of the app: docker compose logs app")
-                values = {"username": forms.text(f, "username", "User name", 60), "board_name": forms.text(f, "board_name", "Dashboard name", 60),
-                          "timezone": zone(f.get("timezone", "")), "password_hash": set_password(f.get("password", ""), f.get("repeat", ""))}
-                with db.write():
-                    if db.get("username"):
+                attempts.give_back()
+                name, password = forms.text(f, "username", "User name", 60), accounts.hashed(f.get("password", ""), f.get("repeat", ""))
+                values = {"board_name": forms.text(f, "board_name", "Dashboard name", 60), "timezone": zone(f.get("timezone", ""))}
+                with db.write() as con:
+                    if con.execute("SELECT 1 FROM users").fetchone():
                         abort(404)
+                    user_id = accounts.add_user(con, name, "admin", password)
                     db.set(**values, public_url=request.host_url.rstrip("/"))
                 app.setup_code = None
-                attempts.clear()
-                start_session()
+                start_session(user_id)
                 flash("Your login is ready. Now choose how you want to get alerts.", "ok")
                 return redirect(url_for("channel_new", first=1))
             except forms.FormError as e:
                 flash(str(e), "bad")
         return render_template("setup.html", zones=sorted(zoneinfo.available_timezones()), form=request.form)
 
-    @app.route("/login", methods=["GET", "POST"])
-    def login():
-        if g.logged_in:
-            return redirect(url_for("index"))
-        if request.method == "POST":
-            if attempts.blocked():
-                flash("Too many wrong logins. Wait 15 minutes.", "bad")
-                return render_template("login.html"), 429
-            right_name = hmac.compare_digest(request.form.get("username", "").strip().encode(), g.user.encode())
-            right_password = check_password_hash(db.get("password_hash") if right_name else dummy_hash, request.form.get("password", "")[:500])
-            if right_name and right_password:
-                attempts.clear()
-                start_session()
-                return redirect(url_for("index"))
-            attempts.fail()
-            flash("User name or password is wrong.", "bad")
-        return render_template("login.html")
-
-    @app.post("/logout")
-    def logout():
-        session.clear()
-        return redirect(url_for("login"))
-
     # ---------- dashboard ----------
     @app.get("/")
     def index():
-        return render_template("board.html", b=Board(db, engine).page())
+        return render_template("board.html", b=Board(db, engine, g.user).page())
 
     @app.get("/monitors/<int:monitor_id>")
     def monitor(monitor_id):
@@ -233,7 +216,7 @@ def create_app(db, engine, setup_code=None):
             chart = board.charts(m, board.uptime(m["id"]), points, band, failed, labels, [])
         recent = [{"when": board.local(r["ts"], "%a %-d %b %H:%M:%S"), "ok": r["ok"], "ms": r["ms"], "msg": r["msg"]} for r in db.all("SELECT * FROM checks WHERE monitor_id=? ORDER BY ts DESC LIMIT 20", (m["id"],))]
         return render_template("monitor.html", s=view, m=m, charts=chart, recent=recent, outages=board.outages(400, m["id"], 50),
-                               report=(db.get("public_url") or request.host_url.rstrip("/")) + f"/api/push/{m['token']}" if m["kind"] == "push" else None)
+                               report=(db.get("public_url") or request.host_url.rstrip("/")) + f"/api/push/{m['token']}" if m["kind"] == "push" and g.user.admin else None)
 
     # ---------- add and edit ----------
     def monitor_form(kind, old=None):
@@ -244,6 +227,8 @@ def create_app(db, engine, setup_code=None):
         failed = None
         if request.method == "POST":
             f = request.form.to_dict()
+            if not g.user.admin:        # others change these few fields; the rest stays as it is
+                f = {**{k: v for k, v in dict(old).items() if v is not None}, **{k: v for k, v in f.items() if k in ("name", "keyword", "interval_s", "every", "unit", "anyway")}}
             values.update({"want_speed": 0, "want_mail": 0} if kind == "site" else {}, **f)
             try:
                 new = forms.monitor(db, f, kind, old)
@@ -280,13 +265,15 @@ def create_app(db, engine, setup_code=None):
     @app.route("/monitors/<int:monitor_id>/edit", methods=["GET", "POST"])
     def monitor_edit(monitor_id):
         m = find(monitor_id, "active", "paused")
+        if not g.user.can("edit"):
+            abort(404)
         return monitor_form(m["kind"], m)
 
     @app.post("/monitors/<int:monitor_id>/<action>")
     def monitor_action(monitor_id, action):
         m = find(monitor_id)
         allowed = {"active": ("pause", "archive", "check"), "paused": ("resume", "archive"), "archived": ("restore", "delete")}[m["state"]]
-        if action not in allowed:
+        if action not in allowed or not g.user.can({"resume": "pause"}.get(action, action)):
             abort(404)
         if action == "check":
             engine.check_now(m["id"])
@@ -336,7 +323,7 @@ def create_app(db, engine, setup_code=None):
                 return {"ok": False, "msg": "details must be an object"}, 400
             details = {str(k)[:40]: str(v)[:200] for k, v in list(details.items())[:12]}
         if not engine.report(token, status == "up", str(data.get("msg") or "")[:300], ms, details):
-            reports.fail()
+            reports.take()
             return {"ok": False, "msg": "Unknown address"}, 404
         return {"ok": True}
 
@@ -494,6 +481,7 @@ def create_app(db, engine, setup_code=None):
                     values["psi_key"] = key
                 elif f.get("forget_psi"):
                     values["psi_key"] = ""
+                values["require_two_step"] = forms.on(f, "require_two_step")
                 db.set(**values)
                 flash("Saved.", "ok")
                 return redirect(url_for("settings"))
@@ -501,22 +489,6 @@ def create_app(db, engine, setup_code=None):
                 flash(str(e), "bad")
         return render_template("settings.html", zones=sorted(zoneinfo.available_timezones()), form=request.form, has_psi=bool(db.get("psi_key")),
                                groups=db.all("SELECT g.*, (SELECT count(*) FROM monitors m WHERE m.group_id = g.id) AS used FROM groups g ORDER BY position, id"))
-
-    @app.post("/settings/password")
-    def password():
-        try:
-            if attempts.blocked():
-                raise forms.FormError("Too many wrong passwords. Wait 15 minutes.")
-            if not check_password_hash(db.get("password_hash"), request.form.get("current", "")[:500]):
-                attempts.fail()
-                raise forms.FormError("The current password is wrong.")
-            db.set(password_hash=set_password(request.form.get("password", ""), request.form.get("repeat", "")), session_epoch=db.get("session_epoch") + 1)
-            attempts.clear()
-            start_session()
-            flash("Password changed. All other devices are logged out.", "ok")
-        except forms.FormError as e:
-            flash(str(e), "bad")
-        return redirect(url_for("settings"))
 
     @app.post("/settings/groups")
     def groups():

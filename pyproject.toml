@@ -9,7 +9,7 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 dynamic = ["version"]
-dependencies = ["flask>=3.1,<4", "waitress>=3.0,<4", "dnspython>=2.7,<3", "publicsuffixlist>=1.0", "tzdata"]
+dependencies = ["flask>=3.1,<4", "waitress>=3.0,<4", "dnspython>=2.7,<3", "publicsuffixlist>=1.0", "segno>=1.6,<2", "tzdata"]
 
 [project.optional-dependencies]
 test = ["pytest>=8"]

@@ -9,7 +9,8 @@ from conftest import CODE, SETUP, Browser
 from sitewatchboard import forms
 from sitewatchboard.web import create_app
 
-PAGES = ["/", "/monitors/new", "/monitors/new?kind=push", "/monitors/new?kind=port", "/alerts", "/alerts/new", "/alerts/new?type=ntfy", "/alerts/new?type=email", "/alerts/new?type=webhook", "/hosting", "/hosting/new", "/archive", "/settings"]
+USER = "SELECT * FROM users"
+PAGES = ["/account", "/users", "/users/new", "/", "/monitors/new", "/monitors/new?kind=push", "/monitors/new?kind=port", "/alerts", "/alerts/new", "/alerts/new?type=ntfy", "/alerts/new?type=email", "/alerts/new?type=webhook", "/hosting", "/hosting/new", "/archive", "/settings"]
 
 
 def one(db, sql="SELECT * FROM monitors ORDER BY id DESC"):
@@ -35,11 +36,11 @@ def test_setup_code_cannot_be_guessed(app):
 
 
 def test_setup_works_once(app, browser, db):
-    assert db.get("username") == "anna" and "correct horse" not in db.get("password_hash")
+    assert one(db, USER)["username"] == "anna" and "correct horse" not in one(db, USER)["password_hash"]
     other = Browser(app)
     assert other.get("/setup").location == "/"
     other.post("/setup", {**SETUP, "username": "eve"})
-    assert db.get("username") == "anna"
+    assert one(db, USER)["username"] == "anna" and db.one("SELECT count(*) FROM users")[0] == 1
 
 
 def test_every_page_needs_the_login(app, browser):
@@ -47,7 +48,7 @@ def test_every_page_needs_the_login(app, browser):
     for page in PAGES:
         assert stranger.get(page).location == "/login", page
         assert browser.get(page).status_code == 200, page
-    for path in ("/settings/export", "/monitors/1/pause", "/settings/password", "/download/site-metrics.php"):
+    for path in ("/settings/export", "/monitors/1/pause", "/account/password", "/download/site-metrics.php"):
         r = stranger.post(path, follow=False)
         assert r.status_code in (302, 405) and b"sitewatchboard_export" not in r.data
 
@@ -76,8 +77,8 @@ def test_password_change_logs_out_other_devices(app, browser, db):
     other = Browser(app)
     other.post("/login", {"username": "anna", "password": "correct horse"})
     assert other.get("/").status_code == 200
-    assert "current password is wrong" in browser.post("/settings/password", {"current": "x", "password": "new password 1", "repeat": "new password 1"}).get_data(as_text=True)
-    assert "Password changed" in browser.post("/settings/password", {"current": "correct horse", "password": "new password 1", "repeat": "new password 1"}).get_data(as_text=True)
+    assert "current password is wrong" in browser.post("/account/password", {"current": "x", "password": "new password 1", "repeat": "new password 1"}).get_data(as_text=True)
+    assert "Password changed" in browser.post("/account/password", {"current": "correct horse", "password": "new password 1", "repeat": "new password 1"}).get_data(as_text=True)
     assert other.get("/").location == "/login" and browser.get("/").status_code == 200
 
 

@@ -1,12 +1,19 @@
 {% extends "base.html" %}
 {% import "macros.html" as ui with context %}
+{% macro every() %}<label class="field"><span>Check every</span><select name="interval_s">{% for k, label in INTERVALS.items() %}<option value="{{ k }}"{{ " selected" if v.interval_s|string == k|string }}>{{ label }}</option>{% endfor %}</select></label>{% endmacro %}
+{% macro silence() %}<div class="pair">{{ ui.field("every", "Alert after silence of", v.every, "number", required=true, extra='min="1" max="10000"') }}
+<label class="field"><span>&nbsp;</span><select name="unit" aria-label="Time unit">{% for u in ("minutes", "hours", "days") %}<option{{ " selected" if v.unit == u }}>{{ u }}</option>{% endfor %}</select></label></div>{% endmacro %}
 {% block main %} class="narrow"{% endblock %}
 {% block content %}
 <h2 class="big">{{ "Edit " ~ old.name if old else {"site": "Add website", "port": "Add server port", "push": "Add backup or job"}[kind] }}</h2>
 {% if not old %}<div class="tabs">{% for k, label in (("site", "Website"), ("push", "Backup or job"), ("port", "Server port")) %}<a href="{{ url_for('monitor_new', kind=k) }}"{{ ' class="on"'|safe if k == kind }}>{{ label }}</a>{% endfor %}</div>{% endif %}
 {% if failed %}<p class="flash bad">The check failed: {{ failed }}. Correct the address, or save it anyway.</p>{% endif %}
 <form method="post" class="form">{{ ui.csrf_field() }}
-{% if kind == "site" %}
+{% if not me.admin %}
+{{ ui.field("name", "Name", v.name, required=true, extra="autofocus") }}
+{% if kind == "site" %}{{ ui.field("keyword", "Text that must be on the page", v.keyword, hint="An alert comes when it is missing, for example after a hack or a database error.") }}{% endif %}
+{% if kind == "push" %}{{ silence() }}{% else %}{{ every() }}{% endif %}
+{% elif kind == "site" %}
 {{ ui.field("url", "Address", v.url, hint="For example https://example.com", required=true, extra='inputmode="url" autocapitalize="none" autocomplete="off" autofocus') }}
 {{ ui.field("name", "Name", v.name, hint="Leave empty to use the address. Start with ★ to keep it at the top.") }}
 <label class="field"><span>Group</span><select name="group_id"><option value="">Other websites</option>{% for g in groups %}<option value="{{ g.id }}"{{ " selected" if v.group_id|string == g.id|string }}>{{ g.name }}</option>{% endfor %}</select><small>Make groups under <a href="{{ url_for('settings') }}#groups">Settings</a>.</small></label>
@@ -24,7 +31,7 @@
 </fieldset>
 <details class="more"{{ " open" if v.keyword or old }}><summary>More options</summary>
 {{ ui.field("keyword", "Text that must be on the page", v.keyword, hint="An alert comes when it is missing, for example after a hack or a database error.") }}
-<label class="field"><span>Check every</span><select name="interval_s">{% for k, label in INTERVALS.items() %}<option value="{{ k }}"{{ " selected" if v.interval_s|string == k|string }}>{{ label }}</option>{% endfor %}</select></label>
+{{ every() }}
 {{ ui.check("want_speed", "Measure Google PageSpeed every day", v.want_speed in (1, "on"), "" if setting("psi_key") else "Needs a free key under Settings.") }}
 {{ ui.check("want_mail", "Check the mail records of the domain", v.want_mail in (1, "on")) }}
 </details>
@@ -33,12 +40,11 @@
 {{ ui.field("name", "Name", v.name, required=true, extra="autofocus") }}
 {{ ui.field("host", "Server", v.host, hint="Name or address, for example server.example.com", required=true, extra='autocapitalize="none"') }}
 {{ ui.field("port", "Port", v.port, "number", required=true, extra='min="1" max="65535"') }}
-<label class="field"><span>Check every</span><select name="interval_s">{% for k, label in INTERVALS.items() %}<option value="{{ k }}"{{ " selected" if v.interval_s|string == k|string }}>{{ label }}</option>{% endfor %}</select></label>
+{{ every() }}
 {% else %}
 <p>Your backup or scheduled job calls a private address when it finishes. You get an alert when it reports a failure or stays silent.</p>
 {{ ui.field("name", "Name", v.name, required=true, hint="For example Nightly backup", extra="autofocus") }}
-<div class="pair">{{ ui.field("every", "Alert after silence of", v.every, "number", required=true, extra='min="1" max="10000"') }}
-<label class="field"><span>&nbsp;</span><select name="unit" aria-label="Time unit">{% for u in ("minutes", "hours", "days") %}<option{{ " selected" if v.unit == u }}>{{ u }}</option>{% endfor %}</select></label></div>
+{{ silence() }}
 <p class="quiet">Leave some room: 26 hours suits a job that runs every night.</p>
 {% endif %}
 <div class="actions"><button class="btn primary">{{ "Save" if old else "Add" }}</button>{% if failed %}<button class="btn" name="anyway" value="1">Save anyway</button>{% endif %}<a class="btn" href="{{ url_for('monitor', monitor_id=old.id) if old else url_for('index') }}">Cancel</a></div>

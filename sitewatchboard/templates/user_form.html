@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">{{ "Edit " ~ old.username if old else "Add user" }}</h2>
+<form method="post" class="form">{{ ui.csrf_field() }}
+{{ ui.field("username", "User name", v.username, hint="A name or an email address. It is used to log in.", required=true, extra='autocapitalize="none" autocomplete="off" maxlength="60" autofocus') }}
+<fieldset><legend>Role</legend>
+<label class="check"><input type="radio" name="role" value="user"{{ " checked" if v.role != "admin" }}> <span>Limited<small>Sees only what you choose below. No settings, alerts, hosting accounts, secrets or other users.</small></span></label>
+<label class="check"><input type="radio" name="role" value="admin"{{ " checked" if v.role == "admin" }}> <span>Administrator<small>Sees and changes everything, including users.</small></span></label>
+</fieldset>
+<div data-show="role=user">
+<fieldset><legend>Can see</legend>
+<label class="check"><input type="radio" name="scope" value="some"{{ " checked" if not v.all_monitors }}> <span>Only these</span></label>
+<div class="part" data-show="scope=some">{% for m in monitors %}<label class="check"><input type="checkbox" name="monitor" value="{{ m.id }}"{{ " checked" if m.id in picked }}> <span>{{ m.name }}<small>{{ (m.grp or "Other websites") if m.kind == "site" else "Server port" if m.kind == "port" else "Backup or job" }}{{ ", in the archive" if m.state == "archived" }}</small></span></label>{% else %}<p>Nothing is monitored yet.</p>{% endfor %}</div>
+<label class="check"><input type="radio" name="scope" value="all"{{ " checked" if v.all_monitors }}> <span>All websites and jobs<small>Also the ones you add later.</small></span></label>
+</fieldset>
+<fieldset><legend>Can also</legend>
+{% for key, label in ACTIONS.items() %}<label class="check"><input type="checkbox" name="may" value="{{ key }}"{{ " checked" if key in may }}> <span>{{ label }}</span></label>{% endfor %}
+<p class="quiet">Without these, the person can only look.</p></fieldset>
+</div>
+<div class="actions"><button class="btn primary">{{ "Save" if old else "Add and make an invitation" }}</button><a class="btn" href="{{ url_for('users') }}">Cancel</a></div>
+</form>
+{% endblock %}

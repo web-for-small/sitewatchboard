@@ -21,14 +21,14 @@
 {% macro buttons(m, busy=false) %}
 <div class="actions">
 {% if m.state == "active" %}
-{% if m.kind != "push" %}{{ action(url_for("monitor_action", monitor_id=m.id, action="check"), "Checking…" if busy else "Check now") }}{% endif %}
-<a class="btn" href="{{ url_for('monitor_edit', monitor_id=m.id) }}">Edit</a>
-{{ action(url_for("monitor_action", monitor_id=m.id, action="pause"), "Pause") }}
-{{ action(url_for("monitor_action", monitor_id=m.id, action="archive"), "Archive") }}
+{% if m.kind != "push" and me.can("check") %}{{ action(url_for("monitor_action", monitor_id=m.id, action="check"), "Checking…" if busy else "Check now") }}{% endif %}
+{% if me.can("edit") %}<a class="btn" href="{{ url_for('monitor_edit', monitor_id=m.id) }}">Edit</a>{% endif %}
+{% if me.can("pause") %}{{ action(url_for("monitor_action", monitor_id=m.id, action="pause"), "Pause") }}{% endif %}
+{% if me.admin %}{{ action(url_for("monitor_action", monitor_id=m.id, action="archive"), "Archive") }}{% endif %}
 {% elif m.state == "paused" %}
-{{ action(url_for("monitor_action", monitor_id=m.id, action="resume"), "Resume", "primary") }}
-<a class="btn" href="{{ url_for('monitor_edit', monitor_id=m.id) }}">Edit</a>
-{{ action(url_for("monitor_action", monitor_id=m.id, action="archive"), "Archive") }}
+{% if me.can("pause") %}{{ action(url_for("monitor_action", monitor_id=m.id, action="resume"), "Resume", "primary") }}{% endif %}
+{% if me.can("edit") %}<a class="btn" href="{{ url_for('monitor_edit', monitor_id=m.id) }}">Edit</a>{% endif %}
+{% if me.admin %}{{ action(url_for("monitor_action", monitor_id=m.id, action="archive"), "Archive") }}{% endif %}
 {% else %}
 {{ action(url_for("monitor_action", monitor_id=m.id, action="restore"), "Restore", "primary") }}
 {% endif %}

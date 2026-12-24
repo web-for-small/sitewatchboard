@@ -1,10 +1,12 @@
 import glob
+import sqlite3
 import subprocess
 import sys
 import threading
 
 import pytest
 
+from sitewatchboard import accounts
 from sitewatchboard import db as module
 from sitewatchboard.db import Database
 
@@ -15,7 +17,7 @@ def test_upgrade_makes_a_backup_first(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "MIGRATIONS", [*module.MIGRATIONS, "ALTER TABLE groups ADD COLUMN color TEXT;"])
     new = Database(path)
     assert new.get("board_name") == "Before" and new.one("SELECT color FROM groups") is None
-    copies = glob.glob(path + ".before-schema-2-*")
+    copies = glob.glob(path + ".before-schema-3-*")
     assert len(copies) == 1 and Database(path) and len(glob.glob(path + ".before-*")) == 1
     monkeypatch.undo()
     with pytest.raises(SystemExit, match="newer version"):
@@ -66,6 +68,24 @@ def test_commands(tmp_path):
     run = lambda *a: subprocess.run([sys.executable, "-m", "sitewatchboard", *a], capture_output=True, text=True, env=env)
     assert run("version").stdout.startswith("1.") and run("nope").returncode == 2 and run("healthcheck").returncode == 1
     assert run("reset-password").returncode == 1
-    Database(str(tmp_path / "sitewatchboard.db")).set(username="anna")
+    db = Database(str(tmp_path / "sitewatchboard.db"))
+    with db.write() as con:
+        accounts.add_user(con, "anna", "admin", "x")
+        accounts.add_user(con, "Bob Smith")
+    db.run("UPDATE users SET totp_secret='A' WHERE id=1")
     r = run("reset-password")
-    assert r.returncode == 0 and "New password: " in r.stdout
+    assert r.returncode == 0 and "User name: anna\nNew password: " in r.stdout and "Two-step login was turned off" in r.stdout
+    assert "User name: Bob Smith" in run("reset-password", "bob", "smith").stdout and run("reset-password", "eve").returncode == 1
+
+
+def test_the_first_login_survives_the_change_to_several_users(tmp_path):
+    path = str(tmp_path / "old.db")
+    con = sqlite3.connect(path)
+    con.executescript(module.MIGRATIONS[0] + "PRAGMA user_version=1;")
+    con.executemany("INSERT INTO settings VALUES (?, ?)", [("username", '"Ann\u00e9"'), ("password_hash", '"scrypt:1$x"'), ("session_epoch", "4"), ("board_name", '"B"')])
+    con.commit()
+    con.close()
+    db = Database(path)
+    u = db.all("SELECT * FROM users")
+    assert len(u) == 1 and (u[0]["username"], u[0]["password_hash"], u[0]["role"], len(u[0]["stamp"])) == ("Ann\u00e9", "scrypt:1$x", "admin", 16)
+    assert [r["key"] for r in db.all("SELECT key FROM settings")] == ["board_name"]

@@ -3,9 +3,16 @@
 {% block main %} class="narrow"{% endblock %}
 {% block content %}
 <h2 class="big">Log in</h2>
+{% if step == 2 %}
 <form method="post" class="form">{{ ui.csrf_field() }}
+{{ ui.field("code", "Code from your authenticator app", hint="No phone at hand? Type one of your recovery codes.", required=true, extra='autocomplete="one-time-code" autocapitalize="characters" autofocus') }}
+<div class="actions"><button class="btn primary">Log in</button><a class="btn" href="{{ url_for('login', again=1) }}">Start again</a></div>
+</form>
+{% else %}
+<form method="post" class="form" action="{{ url_for('login') }}">{{ ui.csrf_field() }}
 {{ ui.field("username", "User name", request.form.username, required=true, extra='autocomplete="username" autocapitalize="none" autofocus') }}
 {{ ui.field("password", "Password", type="password", required=true, extra='autocomplete="current-password"') }}
 <div class="actions"><button class="btn primary">Log in</button></div>
 </form>
+{% endif %}
 {% endblock %}

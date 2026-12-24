@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">Two-step login</h2>
+{% if codes %}
+<p class="flash ok">Two-step login is on.</p>
+<p>Keep these recovery codes in a safe place, for example your password manager. Each one works once when you do not have your phone. They are not shown again.</p>
+<pre>{{ codes|join("\n") }}</pre>
+<div class="actions"><a class="btn primary" href="{{ url_for('index') }}">I have saved them</a></div>
+{% else %}
+<p>1. Scan this with your authenticator app.</p>
+<div class="qr">{{ qr }}</div>
+<p>Cannot scan it? Type this key into the app:</p><pre>{{ secret }}</pre>
+<p>2. Type the code the app shows.</p>
+<form method="post" action="{{ url_for('two_step') }}" class="form">{{ ui.csrf_field() }}<input type="hidden" name="action" value="confirm">
+{{ ui.field("code", "Code", required=true, extra='inputmode="numeric" autocomplete="one-time-code" autofocus') }}
+<div class="actions"><button class="btn primary">Turn on</button><a class="btn" href="{{ url_for('account') }}">Cancel</a></div></form>
+{% endif %}
+{% endblock %}
