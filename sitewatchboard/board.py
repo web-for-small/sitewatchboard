@@ -7,7 +7,7 @@ import time
 
 from markupsafe import Markup
 
-from . import charts
+from . import acks, charts
 from .engine import disk_state, duration
 from .health import get, notices
 
@@ -89,36 +89,49 @@ class Board:
     def daily(self, monitor_id, limit=30):
         return [(r["day"], json.loads(r["data"])) for r in self.db.all("SELECT day, data FROM daily WHERE monitor_id=? ORDER BY day DESC LIMIT ?", (monitor_id, limit))]
 
+    # ---------- messages ----------
+    def seen(self, ack):
+        """What to say about an acknowledged message, or None when it is open."""
+        if not ack:
+            return None
+        by = f"by {ack['by']} " if not self.user or self.user.admin else ""
+        return f"{by}{self.ago(ack['at'])}, returns {self.local(ack['until'], '%-d %b')} at the latest"
+
+    def down(self, m):
+        return {"rank": 0, "kind": "Down", "css": "bad", "text": m["last_msg"], "due": f"for {duration(self.now - (m['first_fail'] or self.now))}", "due_css": "now"}
+
     # ---------- one website ----------
     def site(self, m, detail=True):
         history = self.daily(m["id"])
         rec = history[0][1] if history else None
-        alarms, notes = [p[1] for p in json.loads(m["problems"])], notices(rec) if rec else []
+        found, notes, seen = json.loads(m["problems"]), notices(rec) if rec else [], acks.active(m, self.now)
+        alarms = [p[1] for p in found]
+        open_alarms, open_notes = [p for p in found if f"alarm:{p[0]}" not in seen], [n for n in notes if f"notice:{n[3]}" not in seen]
         days, (points, band, failed, labels) = self.uptime(m["id"]), self.last24(m["id"])
         pct, values = self.percent(days), [p[1] for p in points]
         known = [v for v in values if v is not None]
         live = {"up": ("ok", "UP"), "down": ("bad", "DOWN"), "pending": ("warn", "CHECKING"), "new": ("na", "NEW")}[m["status"]] if m["state"] == "active" else ("na", "PAUSED")
         paused = m["state"] != "active"
-        state = "na" if paused else "bad" if alarms or live[0] == "bad" else "warn" if notes or live[0] == "warn" else "ok" if m["status"] == "up" else "na"
+        state = "na" if paused else "bad" if open_alarms or live[0] == "bad" else "warn" if open_notes or live[0] == "warn" else "ok" if m["status"] == "up" else "na"
         view = {"m": m, "id": m["id"], "name": m["name"], "url": m["url"], "state": state, "live": live, "rec": rec, "days": days, "uptime": pct, "paused": paused,
                 "strip": self.strip(days), "spark": self.spark(values), "current": m["last_ms"] if m["last_ok"] else None, "busy": self.engine.busy(m["id"]), "history": history[:14],
-                "cells": self.cells(m, rec, pct, known, alarms, notes, paused), "alarms": alarms, "notices": notes, "points": points,
+                "cells": self.cells(m, rec, pct, known, alarms, notes, paused), "alarms": [(p[1], f"alarm:{p[0]}" in seen) for p in found], "notices": [(n[1], f"notice:{n[3]}" in seen) for n in notes], "points": points,
                 "updates": sum(len(get(rec, "wp", k) or []) for k in ("plugins_to_update", "themes_to_update")) + (get(rec, "wp", "core_updates") or 0) if rec else 0,
                 "speed": get(rec, "psi", "mobile", "score"), "attention": [], "secret_missing": m["source"] == "plugin" and not m["secret"]}
         if not paused:
-            add = view["attention"].append
+            add = lambda code, **item: view["attention"].append({"target": f"m{m['id']}", "code": code, "seen": self.seen(seen.get(code)), **item})
             if m["status"] == "down":
-                add({"rank": 0, "kind": "Down", "css": "bad", "text": m["last_msg"], "due": f"for {duration(self.now - (m['first_fail'] or self.now))}", "due_css": "now"})
-            for text in alarms:
-                add({"rank": 1, "kind": "Alarm", "css": "bad", "text": text, "due": "alert sent", "due_css": "now"})
-            for kind, text, left in notes:
+                add("down", **self.down(m))
+            for code, text in found:
+                add(f"alarm:{code}", rank=1, kind="Alarm", css="bad", text=text, due="alert sent", due_css="now")
+            for kind, text, left, code in notes:
                 if kind == "Update":
                     if any("Updates waiting" in a or "WordPress" in a for a in alarms) and not left:
                         continue
-                    add({"rank": 2 + (left or 0) / 100, "kind": "Update", "css": "upd", "text": text,
-                         "due": f"alarm in {left} day{'s' if left != 1 else ''}" if left else "alarm today", "due_css": "now" if not left else "soon" if left <= 2 else ""})
+                    add(f"notice:{code}", rank=2 + (left or 0) / 100, kind="Update", css="upd", text=text,
+                        due=f"alarm in {left} day{'s' if left != 1 else ''}" if left else "alarm today", due_css="now" if not left else "soon" if left <= 2 else "")
                 else:
-                    add({"rank": 3, "kind": "Watch", "css": "watch", "text": text, "due": "no alarm yet", "due_css": ""})
+                    add(f"notice:{code}", rank=3, kind="Watch", css="watch", text=text, due="no alarm yet", due_css="")
         if detail:
             view["boxes"], view["charts"] = self.boxes(rec), self.charts(m, days, points, band, failed, labels, history)
         return view
@@ -237,16 +250,18 @@ class Board:
         rows += [(k, v) for k, v in json.loads(m["details"]).items()]
         view = {"id": m["id"], "m": m, "name": m["name"], "state": css, "word": word, "rows": rows, "strip": self.strip(days), "uptime": self.percent(days), "days": days, "paused": paused, "attention": []}
         if m["status"] == "down" and not paused:
-            view["attention"].append({"rank": 0, "kind": "Down", "css": "bad", "text": m["last_msg"], "due": f"for {duration(self.now - (m['first_fail'] or self.now))}", "due_css": "now"})
+            view["attention"].append({"target": f"m{m['id']}", "code": "down", "seen": self.seen(acks.active(m, self.now).get("down")), **self.down(m)})
         return view
 
     def account(self, c):
         data = json.loads(c["last_data"]) if c["last_data"] else None
-        alarms = [p[1] for p in json.loads(c["problems"])]
+        found, seen = json.loads(c["problems"]), acks.active(c, self.now)
+        alarms = [p[1] for p in found]
         rows = [] if not data or data.get("error") else [("Disk", f"{data['disk_gb']} GB" + (f" · {data['disk_pct']}%" if data.get("disk_pct") is not None else "")), ("Files", f"{data['files']:,}"), ("Databases", f"{data['db_mb']} MB")]
-        return {"id": c["id"], "name": c["name"], "state": "bad" if alarms else "ok" if data else "na", "word": "Problem" if alarms else "OK" if data else "Not checked yet", "rows": rows + [("Message", a) for a in alarms],
+        return {"id": c["id"], "name": c["name"], "state": "bad" if any(f"alarm:{p[0]}" not in seen for p in found) else "ok" if data else "na", "word": "Problem" if alarms else "OK" if data else "Not checked yet", "rows": rows + [("Message", a) for a in alarms],
                 "checked": self.ago(data["checked"]) if data else "never",
-                "attention": [{"rank": 1, "kind": "Alarm", "css": "bad", "text": a, "due": "alert sent", "due_css": "now"} for a in alarms]}
+                "attention": [{"target": f"c{c['id']}", "code": f"alarm:{code}", "seen": self.seen(seen.get(f"alarm:{code}")), "rank": 1, "kind": "Alarm", "css": "bad", "text": text,
+                               "due": "alert sent", "due_css": "now"} for code, text in found]}
 
     def self_card(self):
         (disk, pct), size = disk_state(self.engine.data_dir), sum(os.path.getsize(p) for p in (self.db.path, self.db.path + "-wal") if os.path.exists(p)) / 1e6
@@ -295,6 +310,7 @@ class Board:
                  ("Updates waiting", str(updates), "WordPress, plugins and themes", "warn" if updates else "ok"),
                  ("PageSpeed mobile", f"{round(sum(speeds) / len(speeds))}" if speeds else "-", f"average, lowest {min(speeds)}" if speeds else "not measured", "na" if not speeds else "ok" if min(speeds) >= 90 else "warn")]
         broken = [c["name"] for c in self.db.all("SELECT name FROM channels WHERE enabled=1 AND last_error != ''")] if admin else []
-        return {"groups": groups, "cards": cards, "accounts": accounts, "me": me, "attention": attention, "tiles": tiles, "outages": self.outages(),
+        return {"groups": groups, "cards": cards, "accounts": accounts, "me": me, "tiles": tiles, "down": [a for a in attention if a["code"] == "down" and not a["seen"]],
+                "messages": [a for a in attention if a["code"] != "down" and not a["seen"]], "seen": [a for a in attention if a["seen"]], "all_messages": attention, "outages": self.outages(),
                 "state": "bad" if bad else "warn" if warn else "ok", "summary": f"{bad} with problems" + (f" · {warn} with notices" if warn else "") if bad else f"All OK · {warn} with notices" if warn else "Everything is OK",
                 "broken_channels": broken, "no_channels": admin and not self.db.one("SELECT 1 FROM channels WHERE enabled=1"), "updated": self.local(self.now), "empty": not monitors and not accounts}

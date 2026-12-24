@@ -4,6 +4,17 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.3.0 - 2026-12-24
+
+### New
+- Alarms and notices can be acknowledged. They fold away, no longer colour the dashboard, and send no more reminders. A website that is down stays red until it works again.
+- An acknowledged message returns when it gets worse, when it comes back after being solved, or when its time is over: 7 days for outages and alarms, 30 days for notices.
+- New permission for limited users: acknowledge.
+
+### Changed
+- The top of the dashboard only shows what is down right now. Alarms and notices have their own place below the websites.
+- An SSL certificate or domain name with less than 7 days left counts as a new alarm.
+
 ## 1.2.1 - 2026-12-24
 
 ### Fixed

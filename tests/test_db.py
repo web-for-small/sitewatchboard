@@ -17,7 +17,7 @@ def test_upgrade_makes_a_backup_first(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "MIGRATIONS", [*module.MIGRATIONS, "ALTER TABLE groups ADD COLUMN color TEXT;"])
     new = Database(path)
     assert new.get("board_name") == "Before" and new.one("SELECT color FROM groups") is None
-    copies = glob.glob(path + ".before-schema-3-*")
+    copies = glob.glob(path + ".before-schema-4-*")
     assert len(copies) == 1 and Database(path) and len(glob.glob(path + ".before-*")) == 1
     monkeypatch.undo()
     with pytest.raises(SystemExit, match="newer version"):

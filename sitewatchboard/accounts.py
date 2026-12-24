@@ -13,9 +13,10 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import forms
 
-ACTIONS = {"check": "Check now", "pause": "Pause and resume", "edit": "Change the name, the check interval and the text that must be on the page"}
+ACTIONS = {"check": "Check now", "ack": "Acknowledge alarms and notices, which also stops their reminders", "pause": "Pause and resume",
+           "edit": "Change the name, the check interval and the text that must be on the page"}
 # Pages a person without administrator rights can open. Everything else is refused, also pages added later.
-LIMITED = {"index", "monitor", "monitor_edit", "monitor_action", "account", "password", "two_step", "logout", "login", "setup", "welcome"}
+LIMITED = {"index", "monitor", "monitor_edit", "monitor_action", "acknowledge", "account", "password", "two_step", "logout", "login", "setup", "welcome"}
 WITHOUT_TWO_STEP = {"account", "password", "two_step", "logout"}
 LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 SESSION_DAYS, INVITE_DAYS = 30, 7

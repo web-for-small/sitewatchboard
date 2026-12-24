@@ -91,11 +91,17 @@ rm kuma-copy.db
 
 Notification settings and other kinds of checks are not imported. Add `--no-jobs` before the `-` to leave out push monitors.
 
+## Alarms and notices
+
+The top of the dashboard only shows what is down right now. Everything else that needs attention is listed below the websites: **alarms**, which are also sent to you, and **notices**, which are not.
+
+Press *Acknowledge* when you have seen a message. It folds away and sends no more reminders. It returns when it gets worse, when it comes back after being solved, or after some time: 7 days for outages and alarms, 30 days for notices.
+
 ## Users
 
 Under *Users* you can give other people a login, for example the owner of a website.
 
-- **Limited** users see only the websites and jobs you pick. You can also let them start a check, pause, or change the name, the interval and the text that must be on the page. They never see settings, alerts, hosting accounts, secrets or other users.
+- **Limited** users see only the websites and jobs you pick. You can also let them start a check, acknowledge messages, pause, or change the name, the interval and the text that must be on the page. They never see settings, alerts, hosting accounts, secrets or other users.
 - **Administrators** see and change everything.
 
 You get an invitation link to send to the person. They choose their own password with it. The link works once, for 7 days.

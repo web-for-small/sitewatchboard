@@ -68,6 +68,11 @@ MIGRATIONS = [
         FROM settings n JOIN settings p ON p.key = 'password_hash' WHERE n.key = 'username' AND json_extract(n.value, '$') != '';
     DELETE FROM settings WHERE key IN ('username', 'password_hash', 'session_epoch');
     """,
+    # 3: acknowledged messages
+    """
+    ALTER TABLE monitors ADD COLUMN acks TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE connections ADD COLUMN acks TEXT NOT NULL DEFAULT '{}';
+    """,
 ]
 
 DEFAULTS = {

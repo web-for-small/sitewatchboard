@@ -291,9 +291,9 @@ def problems(record, previous):
     if now is not None and before is not None and now > before:
         add("spam", f"Spam words on the homepage rose from {before} to {now}: possible hack")
     if (days := record.get("tls_days")) is not None and days < 14:
-        add("tls", f"SSL certificate expires in {days} days")
+        add("tls" if days >= 7 else "tls-soon", f"SSL certificate expires in {days} days")
     if (days := record.get("domain_days")) is not None and days < 30:
-        add("domain", f"Domain name expires in {days} days")
+        add("domain" if days >= 7 else "domain-soon", f"Domain name expires in {days} days")
     if wp.get("core_checksums_ok") is False:
         add("core-files", "WordPress core files were changed: check for a hack")
     if (n := record.get("php_fatals") or 0) > 0:
@@ -318,11 +318,11 @@ def problems(record, previous):
 
 
 def notices(record):
-    """Softer remarks as (kind, text, days until it becomes an alarm or None). Never sent as an alert."""
+    """Softer remarks as (kind, text, days until it becomes an alarm or None, code). Never sent as an alert."""
     out, wp = [], record.get("wp") or {}
     for key in ("plugin_error", "ssh_error"):
         if record.get(key):
-            out.append(("Watch", record[key], None))
+            out.append(("Watch", record[key], None, key))
     parts, left = [], []
     if wp.get("core_updates"):
         parts.append(f"WordPress {wp.get('core_update_version') or ''}".strip())
@@ -333,23 +333,23 @@ def notices(record):
     if waiting := record.get("updates_waiting"):
         left.append(3 - max(waiting.values()))
     if parts:
-        out.append(("Update", ", ".join(parts), max(min(left, default=0), 0)))
-    watch = lambda text: out.append(("Watch", text, None))
+        out.append(("Update", ", ".join(parts), max(min(left, default=0), 0), "updates"))
+    watch = lambda code, text: out.append(("Watch", text, None, code))
     if (d := record.get("tls_days")) is not None and 14 <= d < 21:
-        watch(f"SSL certificate expires in {d} days")
+        watch("tls", f"SSL certificate expires in {d} days")
     if (d := record.get("domain_days")) is not None and 30 <= d < 60:
-        watch(f"domain name expires in {d} days")
+        watch("domain", f"domain name expires in {d} days")
     if (n := wp.get("cron_overdue") or 0) >= 5:
-        watch(f"{n} scheduled WordPress tasks overdue")
+        watch("cron", f"{n} scheduled WordPress tasks overdue")
     if (n := record.get("php_errors") or 0) >= 5:
-        watch(f"{n} PHP errors yesterday")
+        watch("php", f"{n} PHP errors yesterday")
     if (p := record.get("uptime_24h")) is not None and 99 <= p < 99.9:
-        watch(f"uptime {p}% in the last 24 hours")
+        watch("uptime", f"uptime {p}% in the last 24 hours")
     logins, signups = get(record, "log", "auth", "login_posts") or 0, get(record, "log", "auth", "register_posts") or 0
     if logins >= 50:
-        watch(f"{logins} login attempts yesterday")
+        watch("logins", f"{logins} login attempts yesterday")
     if wp.get("registration_open") and signups >= 50:
-        watch(f"{signups} sign-up attempts yesterday")
+        watch("signups", f"{signups} sign-up attempts yesterday")
     if (n := wp.get("new_users") or 0) >= 5:
-        watch(f"{n} new users yesterday")
+        watch("new-users", f"{n} new users yesterday")
     return out

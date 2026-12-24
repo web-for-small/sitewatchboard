@@ -155,13 +155,13 @@ def test_updates_are_counted_per_plugin():
 def test_unrelated_updates_do_not_add_up():
     today = wp(plugins_to_update=["c"])
     health.add_waiting(today, [wp(plugins_to_update=["b"]), wp(plugins_to_update=["a"])])
-    assert not health.problems(today, None) and health.notices(today) == [("Update", "1 plugin", 2)]
+    assert not health.problems(today, None) and health.notices(today) == [("Update", "1 plugin", 2, "updates")]
 
 
 def test_core_updates():
     today = wp(core_updates=1, core_update_type="major", core_update_version="8.0")
     health.add_waiting(today, [wp(core_updates=1)] * 12)
-    assert today["core_waiting_days"] == 13 and not health.problems(today, None) and health.notices(today) == [("Update", "WordPress 8.0", 1)]
+    assert today["core_waiting_days"] == 13 and not health.problems(today, None) and health.notices(today) == [("Update", "WordPress 8.0", 1, "updates")]
     health.add_waiting(today, [wp(core_updates=1)] * 13)
     assert health.problems(today, None)[0][0] == "core-major"
     today = wp(core_updates=1, core_update_type="minor", core_update_version="7.0.1")

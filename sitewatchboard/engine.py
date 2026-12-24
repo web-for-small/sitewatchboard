@@ -10,7 +10,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
-from . import health, net, notify
+from . import acks, health, net, notify
 
 RETRY_S = 30                    # a failed check is repeated after this many seconds
 WP_CODES = {"core-files", "fatal", "5xx", "core-minor", "core-major", "updates"}
@@ -198,6 +198,7 @@ class Engine:
                 if m["status"] == "down":
                     self._end_outage(con, m, now)
                 con.execute("UPDATE monitors SET status='up', fails=0, first_fail=NULL, last_alert=NULL WHERE id=?", (m["id"],))
+                acks.keep(con, f"m{m['id']}", (), ("down",))
             else:
                 self._failed(con, m, msg, now, instant)
 
@@ -229,6 +230,7 @@ class Engine:
                 self._end_outage(con, m, now, "paused" if state == "paused" else "archived")
             con.execute("""UPDATE monitors SET state=?, since=?, status='new', fails=0, first_fail=NULL, last_alert=NULL, last_check=NULL,
                            last_ok=NULL, last_ms=NULL, last_msg='' WHERE id=?""", (state, now, monitor_id))
+            acks.keep(con, f"m{monitor_id}", (), ("down",))
         self.hold.pop(("up", monitor_id), None)
 
     # ---------- reports from jobs ----------
@@ -261,6 +263,8 @@ class Engine:
         if not hours:
             return
         for m in self.db.all("SELECT * FROM monitors WHERE state='active' AND status='down' AND last_alert IS NOT NULL"):
+            if "down" in acks.active(m, now):
+                continue
             every = max(hours, 24) if m["kind"] == "push" else hours
             if now - m["last_alert"] >= every * 3600:
                 with self.db.write() as con:
@@ -332,9 +336,13 @@ class Engine:
                 found += [tuple(p) for p in before if p[0] in WP_CODES]
             con.execute("INSERT INTO daily VALUES (?, ?, ?) ON CONFLICT (monitor_id, day) DO UPDATE SET data=excluded.data", (monitor_id, today, json.dumps(record)))
             con.execute("UPDATE monitors SET problems=? WHERE id=?", (json.dumps(found), monitor_id))
-            new = {code for code, _ in found} - {p[0] for p in before}
-            if found and (new or scheduled):
-                self.alert(con, "health", fresh, f"HEALTH: {m['name']}", "\n".join(f"- {text}" for _, text in found), 4)
+            acks.keep(con, f"m{monitor_id}", {f"alarm:{code}" for code, _ in found}, ("alarm",))
+            if not record.get("plugin_error") and not record.get("ssh_error"):
+                acks.keep(con, f"m{monitor_id}", {f"notice:{n[3]}" for n in health.notices(record)}, ("notice",))
+            new, seen = {code for code, _ in found} - {p[0] for p in before}, acks.active(fresh)
+            tell = [text for code, text in found if code in new or f"alarm:{code}" not in seen]
+            if tell and (new or scheduled):
+                self.alert(con, "health", fresh, f"HEALTH: {m['name']}", "\n".join(f"- {text}" for text in tell), 4)
             elif before and not found:
                 self.alert(con, "up", fresh, f"HEALTH OK: {m['name']}", "All earlier problems are solved.", 3)
 
@@ -350,8 +358,11 @@ class Engine:
             found.append(("disk", f"Hosting account is {data['disk_pct']}% full"))
         with self.db.write() as con:
             con.execute("UPDATE connections SET last_day=?, last_data=?, problems=? WHERE id=?", (self.db.day(), json.dumps({**data, "checked": time.time()}), json.dumps(found), connection_id))
-            if found:
-                self.alert(con, "health", {"id": 0, "name": c["name"], "url": ""}, f"HEALTH: {c['name']}", "\n".join(f"- {t}" for _, t in found), 4)
+            acks.keep(con, f"c{connection_id}", {f"alarm:{code}" for code, _ in found}, ("alarm",))
+            seen = acks.active(con.execute("SELECT acks FROM connections WHERE id=?", (connection_id,)).fetchone())
+            tell = [text for code, text in found if f"alarm:{code}" not in seen]
+            if tell:
+                self.alert(con, "health", {"id": 0, "name": c["name"], "url": ""}, f"HEALTH: {c['name']}", "\n".join(f"- {t}" for t in tell), 4)
 
     # ---------- SSH key ----------
     def public_key(self):

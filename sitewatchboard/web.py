@@ -16,7 +16,7 @@ from flask import Flask, Response, abort, flash, g, redirect, render_template, r
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import __version__, accounts, forms, net, notify
+from . import __version__, accounts, acks, forms, net, notify
 from .board import Board
 from .engine import check_port, check_site, duration
 
@@ -205,6 +205,26 @@ def create_app(db, engine, setup_code=None):
     @app.get("/")
     def index():
         return render_template("board.html", b=Board(db, engine, g.user).page())
+
+    @app.post("/acknowledge")
+    def acknowledge():
+        """Only messages this person can see at the moment can be acknowledged."""
+        if not g.user.can("ack"):
+            abort(404)
+        page, f = Board(db, engine, g.user).page(), request.form
+        if f.get("action") == "all":
+            chosen = page["messages"]
+        else:
+            chosen = [a for a in page["all_messages"] if a["target"] == f.get("target") and a["code"] == f.get("code")]
+        with db.write() as con:
+            for a in chosen:
+                if f.get("action") == "undo":
+                    acks.remove(con, a["target"], a["code"])
+                elif not a["seen"]:
+                    acks.add(con, a["target"], a["code"], g.user.name)
+        if not chosen:
+            flash("This message is gone already.", "ok")
+        return redirect(url_for("index") + ("#messages" if f.get("code") != "down" else ""))
 
     @app.get("/monitors/<int:monitor_id>")
     def monitor(monitor_id):
