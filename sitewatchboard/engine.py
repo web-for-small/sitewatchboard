@@ -11,6 +11,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 from . import acks, health, history, net, notify, rules
+from .usage import Usage
 
 RETRY_S = 30                    # a failed check is repeated after this many seconds
 PRIORITY = {"critical": 5, "warning": 4, "info": 2}
@@ -69,6 +70,7 @@ class Engine:
         self.last_tick = 0.0
         self.last_watchdog = self.last_cleanup = 0.0
         self._online = (0.0, True)
+        self.usage = Usage()
         self.stopping = threading.Event()
 
     # ---------- threads ----------
@@ -115,6 +117,7 @@ class Engine:
 
     def tick(self, now=None):
         now = now or time.time()
+        self.usage.sample()
         for m in self.db.all("SELECT * FROM monitors WHERE state='active' AND kind IN ('site', 'port')"):
             wait = min(RETRY_S, m["interval_s"]) if m["status"] == "pending" else m["interval_s"]
             if now >= (m["last_check"] or 0) + wait and now >= self.hold.get(("up", m["id"]), 0):

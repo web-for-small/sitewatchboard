@@ -274,7 +274,7 @@ class Board:
         (disk, pct), size = disk_state(self.engine.data_dir), sum(os.path.getsize(p) for p in (self.db.path, self.db.path + "-wal") if os.path.exists(p)) / 1e6
         state = "bad" if self.engine.offline else disk
         return {"state": state, "word": "No internet connection" if self.engine.offline else "Disk almost full" if disk != "ok" else "OK",
-                "rows": [("Disk used", f"{pct:.0f}%"), ("Database", f"{size:.1f} MB"), ("Outside watchdog", "on" if self.db.get("watchdog_url") else "not set")]}
+                "rows": [*self.engine.usage.rows(), ("Disk used", f"{pct:.0f}%"), ("Database", f"{size:.1f} MB"), ("Outside watchdog", "on" if self.db.get("watchdog_url") else "not set")]}
 
     # ---------- pages ----------
     def outages(self, days=14, monitor_id=None, limit=30):
