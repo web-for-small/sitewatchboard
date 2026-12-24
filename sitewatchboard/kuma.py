@@ -67,6 +67,13 @@ def history(con, m, interval, push, tz):
             run = run or [ts, False, msg]
             if status == 0:
                 run[1], run[2] = True, msg or run[2]
+    # Kuma 2 keeps single results for about a day and totals per day for a year. Its days follow UTC.
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name='stat_daily'").fetchone():
+        for start, up, down in con.execute("SELECT timestamp, up, down FROM stat_daily WHERE monitor_id=?", (m["id"],)):
+            day, count = dt.datetime.fromtimestamp(start, dt.timezone.utc).date().isoformat(), up + down
+            seconds, known = min(count * interval, 86400), days.get(day)
+            if count and (not known or known[0] + known[1] < seconds):
+                days[day] = [seconds * up / count, seconds * down / count, count, down]
     return checks, days, outages
 
 

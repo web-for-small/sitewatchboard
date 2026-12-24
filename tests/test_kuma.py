@@ -51,6 +51,25 @@ def test_history(db, old):
     assert db.one("SELECT count(*) FROM checks")[0] == 10                      # single results older than 14 days stay out
 
 
+def test_older_days_come_from_the_daily_totals(db, old):
+    """Kuma 2 throws single results away after a day."""
+    con = sqlite3.connect(old)
+    con.execute("CREATE TABLE stat_daily (monitor_id, timestamp, ping, up, down)")
+    today = dt.datetime.now(dt.timezone.utc).date()
+    at = lambda ago: int(dt.datetime.combine(today - dt.timedelta(days=ago), dt.time(), dt.timezone.utc).timestamp())
+    con.executemany("INSERT INTO stat_daily VALUES (?, ?, 50, ?, ?)", [(3, at(5), 660, 4), (3, at(4), 0, 0), (3, at(2), 1, 0), (6, at(3), 1, 0)])
+    con.commit()
+    con.close()
+    kuma.load(db, old)
+    rows = {(r["name"], r["day"]): r for r in db.all("SELECT u.*, m.name FROM uptime u JOIN monitors m ON m.id = u.monitor_id")}
+    day = lambda ago: (today - dt.timedelta(days=ago)).isoformat()
+    full = rows["Café · cafe.example", day(5)]
+    assert (round(full["up_s"] + full["down_s"]), full["checks"], full["failed"]) == (86320, 664, 4) and round(100 * full["up_s"] / 86320, 2) == 99.4
+    assert ("Café · cafe.example", day(4)) not in rows
+    assert round(rows["Café · cafe.example", day(2)]["down_s"]) == 420          # single results know more about this day
+    assert rows["Backup", day(3)]["up_s"] == 86400
+
+
 def test_second_import_adds_nothing(db, old):
     kuma.load(db, old)
     assert kuma.load(db, old)[:2] == (0, 4) and db.one("SELECT count(*) FROM uptime")[0] == 2

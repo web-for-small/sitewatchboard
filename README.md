@@ -30,18 +30,27 @@ Alerts go to your phone ([ntfy](https://ntfy.sh)), to an email address or to a w
 
 You need a small server with [Docker](https://docs.docker.com/engine/install/). It should not be the server your websites run on, otherwise both go down together.
 
-```sh
-mkdir sitewatchboard && cd sitewatchboard
-curl -fsSLO https://raw.githubusercontent.com/web-for-small/sitewatchboard/main/compose.yaml
-docker compose up -d
-docker compose logs app
-```
+1. Get the file that describes the installation:
 
-The last command shows a **setup code**. Open `http://your-server:8080`, type the code, choose a login and an alert, and add your first website.
+   ```sh
+   mkdir sitewatchboard && cd sitewatchboard
+   curl -fsSLO https://raw.githubusercontent.com/web-for-small/sitewatchboard/main/compose.yaml
+   ```
+
+2. **Can your server be reached from the internet?** Then set up [HTTPS](#https) now, before the first start. Docker opens the port even if a firewall such as ufw blocks it, and without HTTPS your password can be read on the way. At home or in the office you can skip this step.
+
+3. Start it and read the log:
+
+   ```sh
+   docker compose up -d
+   docker compose logs app
+   ```
+
+The log shows a **setup code**. Open `http://your-server:8080`, or your `https://` address, type the code, choose a login and an alert, and add your first website.
 
 ### HTTPS
 
-Use HTTPS if the dashboard can be reached from the internet. Point a domain name at your server, open ports 80 and 443, and put this in a file named `.env` next to `compose.yaml`:
+Point a domain name at your server, open ports 80 and 443, and put this in a file named `.env` next to `compose.yaml`:
 
 ```sh
 COMPOSE_PROFILES=https
@@ -50,7 +59,7 @@ SWB_BIND=127.0.0.1
 SWB_PROXY=1
 ```
 
-Run `docker compose up -d` again and open `https://monitor.example.com`. The certificate is made and renewed for you.
+Run `docker compose up -d` and open `https://monitor.example.com`. The certificate is made and renewed for you.
 
 Do you already have a web server such as Caddy, nginx or Traefik? Leave out the first two lines and forward your domain to `127.0.0.1:8080`. Your web server must set `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`. Caddy does this on its own:
 
@@ -72,7 +81,7 @@ The database is copied before an update changes its layout. [CHANGELOG.md](CHANG
 
 ### Coming from Uptime Kuma?
 
-This brings over websites, ports, push monitors with their addresses, folders and history. Kuma can keep running. Create your login first, then:
+This brings over websites, ports, push monitors with their addresses, folders and history. Kuma can keep running. Run this in the `sitewatchboard` folder:
 
 ```sh
 sqlite3 /path/to/kuma/data/kuma.db ".backup kuma-copy.db"
