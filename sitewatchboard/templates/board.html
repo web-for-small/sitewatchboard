@@ -2,7 +2,7 @@
 {% import "macros.html" as ui with context %}
 {% block title %}{{ {"ok": "✓", "warn": "⚠", "bad": "⛔"}[b.state] }} {{ board_name }}{% endblock %}
 {% block body %} data-refresh="60"{% endblock %}
-{% block state %}<a class="state {{ b.state }}" href="#messages"><span class="dot {{ b.state }}"></span>{{ b.summary }}</a>{% endblock %}
+{% block state %}<a class="state {{ b.state }}" href="#messages"><span class="dot {{ b.state }}"></span><span>{{ b.summary.partition(" · ")[0] }}{% if " · " in b.summary %}<span class="wide"> · {{ b.summary.partition(" · ")[2] }}</span>{% endif %}</span></a>{% endblock %}
 {% block content %}
 {% if b.broken_channels %}<p class="flash bad">Alerts are not getting through: {{ b.broken_channels|join(", ") }}. <a href="{{ url_for('notifications') }}">See why</a></p>
 {% elif b.no_channels %}<p class="flash warn">Nobody gets alerts yet. <a href="{{ url_for('channel_new') }}">Choose how to be alerted</a></p>{% endif %}
@@ -23,11 +23,11 @@
 {% for s in group.sites %}
 <details class="row {{ s.state }}" id="site-{{ s.id }}"><summary class="grid">
 <div class="c site"><span class="dot {{ s.state }}"></span><span class="nm"><b title="{{ s.name }}">{{ s.name }}</b><small>{{ ui.pill(*s.live) }}{% if s.current is not none and not s.paused %} · {{ "%.0f"|format(s.current) }} ms{% endif %}</small></span></div>
-<div class="c" data-l="Last 30 days">{{ s.strip }}<small>{{ "%.2f%%"|format(s.uptime) if s.uptime is not none else "no data yet" }}</small></div>
+<div class="c days" data-l="Last 30 days">{{ s.strip }}<small>{{ "%.2f%%"|format(s.uptime) if s.uptime is not none else "no data yet" }}</small></div>
 <div class="c resp" data-l="Response">{{ s.spark }}<small>{{ "%.0f ms now"|format(s.current) if s.current is not none else "-" }}</small></div>
 {% for label, main, small, state, tip in s.cells %}<div class="c {{ state }}" data-l="{{ label }}"{% if tip %} title="{{ tip }}"{% endif %}><span class="v">{{ ui.pill(state, main) }}</span>{% if small %}<small>{{ small }}</small>{% endif %}</div>
 {% endfor %}
-<div class="c notes" data-l="Notes">{% for a in s.attention if not a.seen and a.css != "info" %}<div title="{{ a.text }}"><span class="tag {{ a.css }}">{{ a.kind }}</span>{{ a.text }}</div>{% else %}<span class="quiet">{{ "Paused" if s.paused else s.infos|length ~ " for information" if s.infos else "Acknowledged" if s.attention else "All good" if s.rec else "Checking…" }}</span>{% endfor %}</div>
+<div class="c notes{{ " none" if not s.serious }}" data-l="Notes">{% for a in s.attention if not a.seen and a.css != "info" %}<div title="{{ a.text }}"><span class="tag {{ a.css }}">{{ a.kind }}</span>{{ a.text }}</div>{% else %}<span class="quiet">{{ "Paused" if s.paused else s.infos|length ~ " for information" if s.infos else "Acknowledged" if s.attention else "All good" if s.rec else "Checking…" }}</span>{% endfor %}</div>
 </summary>
 <div class="rowbar">{{ ui.buttons(s.m, s.busy) }}<span class="links"><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">Open website ↗</a> · <a href="{{ url_for('monitor', monitor_id=s.id) }}">Full page</a></span></div>
 {{ ui.site_detail(s) }}

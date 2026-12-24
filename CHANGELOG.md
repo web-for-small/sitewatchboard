@@ -4,6 +4,16 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.7.0 - 2026-12-24
+
+### New
+- **Made for phones and tablets.** The menu folds into one button. A website is one short row that only shows what needs attention; tap it for everything else.
+- Add the dashboard to the home screen of your phone and it opens like an app, with its own icon.
+
+### Changed
+- Buttons, switches and links are bigger on phones, and iPhones no longer zoom in when you tap a field.
+- Charts have their own phone version with readable text. In wide tables the first column stays in place while you scroll sideways.
+
 ## 1.6.0 - 2026-12-24
 
 ### New

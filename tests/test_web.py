@@ -367,3 +367,27 @@ def test_health_address(app, engine):
     assert c.get("/healthz").status_code == 503
     engine.tick()
     assert c.get("/healthz").json == {"ok": True}
+
+
+def test_made_for_phones(browser, app, add):
+    add()
+    page = browser.text("/")
+    assert 'name="viewport"' in page and 'id="menu"' in page and page.index('id="menu"') < page.index("<nav>")
+    manifest = app.test_client().get("/static/app.webmanifest")         # the browser asks for these without a login
+    assert "manifest-src 'self'" in browser.get("/").headers["Content-Security-Policy"] and manifest.status_code == 200
+    for icon in json.loads(manifest.data)["icons"]:
+        r = app.test_client().get("/static/" + icon["src"])
+        size = int.from_bytes(r.data[16:20], "big")
+        assert r.data[:4] == b"\x89PNG" and icon["sizes"] == f"{size}x{size}"
+    assert 'class="phone"' in browser.text("/monitors/1")
+
+
+def test_a_closed_row_says_what_is_wrong(browser, db, add):
+    add()
+    assert 'class="c notes none"' in browser.text("/")
+    db.run("UPDATE monitors SET problems='[[\"tls\", \"Expires\", \"warning\", 1]]'")
+    assert 'class="c notes"' in browser.text("/")
+    db.run("UPDATE monitors SET problems='[[\"tls\", \"Expires\", \"info\", 1]]'")
+    assert 'class="c notes none"' in browser.text("/")
+    db.run("UPDATE monitors SET problems='[]', status='down', last_msg='HTTP 500', first_fail=1")
+    assert 'class="c notes"' in browser.text("/")

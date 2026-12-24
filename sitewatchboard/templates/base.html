@@ -6,6 +6,9 @@
 <meta name="robots" content="noindex,nofollow">
 <title>{% block title %}{{ title or board_name }}{% endblock %}</title>
 <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='icon-180.png') }}">
+<link rel="manifest" href="{{ url_for('static', filename='app.webmanifest') }}">
+<meta name="theme-color" content="#0b0f14">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=version) }}">
 <script src="{{ url_for('static', filename='app.js', v=version) }}" defer></script>
 </head>
@@ -14,6 +17,7 @@
 <h1><a href="{{ url_for('index') if me else '#' }}">{{ board_name }}</a></h1>
 {% block state %}{% endblock %}
 {% if me %}
+<input type="checkbox" id="menu" class="menu" aria-label="Menu" autocomplete="off"><label for="menu" class="burger" aria-hidden="true"><span></span></label>
 <nav>
 {% if me.admin %}<a class="btn primary" href="{{ url_for('monitor_new') }}">Add website</a>{% endif %}
 <a href="{{ url_for('index') }}">Dashboard</a>

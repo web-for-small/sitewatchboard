@@ -107,7 +107,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;line-height:1.7}
 .hd h1 a{color:var(--txt)}.hd h1 a:hover{text-decoration:none}
 nav{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;margin-left:auto;font-size:13px}nav form{margin:0}
 .narrow{max-width:720px}h2.big{font-size:22px;color:var(--txt);text-transform:none;letter-spacing:-.01em;margin:22px 0 10px}
-.btn{display:inline-block;font:600 13px/1.3 inherit;font-family:inherit;padding:7px 13px;border-radius:7px;border:1px solid var(--line2);background:var(--panel2);color:var(--txt);cursor:pointer}
+.btn{display:inline-block;font-size:13px;font-weight:600;line-height:1.3;font-family:inherit;padding:7px 13px;border-radius:7px;border:1px solid var(--line2);background:var(--panel2);color:var(--txt);cursor:pointer}
 .btn:hover{border-color:var(--mut2);text-decoration:none}.btn:disabled{opacity:.4;cursor:default}
 .btn.primary{background:#1f6fc4;border-color:#2c7fd8;color:#fff}.btn.primary:hover{background:#2a7bd1}.btn.danger{color:#ffb3ad;border-color:#5c2426}.btn.danger:hover{background:#3a1113}
 button.link{background:none;border:0;padding:0;font:inherit;color:var(--blue2);cursor:pointer}button.link:hover{text-decoration:underline}
@@ -116,7 +116,7 @@ button.link{background:none;border:0;padding:0;font:inherit;color:var(--blue2);c
 .flash{padding:10px 14px;border-radius:8px;border:1px solid var(--line2);background:var(--panel);margin:12px 0}.flash.ok{border-color:#1f5f36;background:#0f2e1a}.flash.warn{border-color:#6b4f12;background:#2e230a}.flash.bad{border-color:#7a2224;background:#3a1113}
 .form{display:block;margin:14px 0}.field{display:block;margin:0 0 14px}.field>span{display:block;font-weight:600;font-size:13px;margin-bottom:4px}
 .field small,.check small{display:block;color:var(--mut);font-size:12.5px;margin-top:3px;font-weight:400}
-input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select{font:16px/1.4 inherit;font-family:inherit;color:var(--txt);background:#0e1319;border:1px solid var(--line2);border-radius:7px;padding:8px 10px;max-width:100%}
+input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select{font-size:14px;line-height:1.4;font-family:inherit;color:var(--txt);background:#0e1319;border:1px solid var(--line2);border-radius:7px;padding:8px 10px;max-width:100%}
 .field input:not([type=checkbox]):not([type=radio]),.field select{width:100%}input,select{color-scheme:dark}
 .check{display:flex;gap:9px;align-items:flex-start;margin:8px 0;cursor:pointer}.check input{margin-top:4px;flex:none}
 fieldset{border:1px solid var(--line);border-radius:9px;margin:0 0 14px;padding:8px 14px 12px}legend{font-weight:600;font-size:13px;padding:0 6px}
@@ -146,3 +146,48 @@ details.fold .more::after{content:none}@media (max-width:640px){.rule{grid-templ
 .measures{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px 22px}.form h4{margin:16px 0 8px;font-size:13px}.measures b{font-size:12px;color:var(--mut)}
 .filter{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:14px 0}.filter label{display:flex;gap:7px;align-items:center}.charts.one{display:block}table.data td,table.data th{white-space:nowrap;font-variant-numeric:tabular-nums}
 table.data{margin-top:0}.charts.one+.scroll{margin-top:14px}
+.menu{position:absolute;opacity:0;pointer-events:none}.burger{display:none}.phone{display:none}
+.inc td:first-child{white-space:nowrap}
+@media (max-width:1250px){.grid{align-items:stretch}}
+/* ---------- phones and small tablets ---------- */
+@media (max-width:900px){
+ /* the menu folds into one button */
+ header{position:sticky}.hd{flex-wrap:nowrap;gap:10px;padding-top:7px;padding-bottom:7px;position:relative}.hd h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .hd .state{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px}
+ .burger{display:grid;place-items:center;flex:none;width:44px;height:44px;margin:0 -8px 0 auto;border-radius:8px;cursor:pointer}
+ .burger span,.burger span::before,.burger span::after{display:block;width:20px;height:2px;border-radius:2px;background:var(--txt)}.burger span{position:relative}.burger span::before,.burger span::after{content:"";position:absolute;left:0}.burger span::before{top:-6px}.burger span::after{top:6px}
+ .menu:checked+.burger span{background:none}.menu:checked+.burger span::before{top:0;transform:rotate(45deg)}.menu:checked+.burger span::after{top:0;transform:rotate(-45deg)}
+ .menu:focus-visible+.burger{outline:2px solid var(--blue2)}
+ nav{display:none}.menu:checked~nav{display:grid;grid-template-columns:1fr 1fr;gap:0 16px;position:absolute;left:0;right:0;top:100%;margin:0;padding:8px 14px 14px;background:var(--bg);border-bottom:1px solid var(--line2);box-shadow:0 14px 24px rgba(0,0,0,.5);max-height:calc(100vh - 60px);overflow-y:auto;font-size:15px}
+ nav a,nav button.link{display:flex;align-items:center;min-height:46px;width:100%;color:var(--txt);border-bottom:1px solid var(--line)}nav .btn.primary{grid-column:1/-1;justify-content:center;font-size:15px;margin:4px 0 8px;border:0}
+ /* a closed website is one short row: name, 30 days, and only what needs attention */
+ details.row:not([open])>summary{display:flex;flex-wrap:wrap;align-items:center;padding:9px 12px 9px 6px}
+ details.row:not([open])>summary .c{border:0;padding:0 6px}
+ details.row:not([open])>summary .c:not(.site):not(.days):not(.warn):not(.bad):not(.notes),details.row:not([open])>summary .c.notes.none{display:none}
+ details.row:not([open])>summary .c.site{flex:1 1 calc(100% - 112px);max-width:calc(100% - 112px)}
+ details.row:not([open])>summary .c.days{flex:0 0 112px;text-align:right}details.row:not([open])>summary .c.days::before{display:none}
+ details.row:not([open])>summary .c.warn,details.row:not([open])>summary .c.bad{display:flex;align-items:center;gap:6px;margin:8px 0 0 22px;font-size:12.5px}
+ details.row:not([open])>summary .c.warn::before,details.row:not([open])>summary .c.bad::before{margin:0;font-size:12px;text-transform:none;letter-spacing:0;color:var(--mut)}details.row:not([open])>summary .c.warn small,details.row:not([open])>summary .c.bad small{display:none}
+ details.row:not([open])>summary .c.notes{flex:1 0 100%;margin:7px 0 0 22px;padding-right:20px}details.row:not([open])>summary .c.notes::before{display:none}
+ .c.notes div{white-space:normal}.c small,.c::before{font-size:12px}.c.site b{font-size:15px}
+ details.row{scroll-margin-top:66px}[id=messages]{scroll-margin-top:60px}
+ details.row[open]>summary .c.site{min-height:52px}
+}
+@media (max-width:640px){
+ body{font-size:15px}main{padding-bottom:32px}
+ .tiles{grid-template-columns:repeat(6,1fr);gap:8px}.tile{grid-column:span 2;padding:10px 11px}.tile:nth-child(-n+2){grid-column:span 3}.tile .n{font-size:22px}.tile:nth-child(n+3) .s{display:none}.tile .k{gap:6px;align-items:baseline}
+ .wide,.big-screen{display:none}.phone{display:block}
+ /* fingers need room, and iPhones zoom into fields with small text */
+ .btn{padding:10px 15px;font-size:14px;min-height:42px;display:inline-flex;align-items:center}.btn.small{padding:6px 12px;font-size:13px;min-height:38px}
+ input:not([type=checkbox]):not([type=radio]):not([type=hidden]),select{font-size:16px;min-height:44px}.check input{width:20px;height:20px;margin-top:1px}.check{padding:5px 0;margin:4px 0}
+ .field>span,legend{font-size:14px}.field small,.check small,.rule small,.pick small{font-size:13px}.form>.actions .btn.primary{flex:1;justify-content:center}
+ details.more>summary{padding:9px 0;margin-bottom:4px}.crumb a{display:inline-block;padding:6px 0}.links a{display:inline-block;padding:9px 0}
+ details.fold>summary{flex-wrap:nowrap;align-items:baseline;padding:11px 0;margin:10px 0 0}details.fold:not([open])>summary{margin:8px 0;padding:11px 12px}details.fold>summary h2{flex-wrap:wrap;gap:4px 10px;font-size:13px}.cnt a{display:inline-block;padding:6px 0}
+ .tag{font-size:11px}
+ /* messages: the button sits beside the date */
+ .att .it{grid-template-columns:auto minmax(0,1fr) auto;padding:12px 14px;gap:5px 10px}.att .who{grid-column:2/-1;overflow-wrap:anywhere}.att .what{grid-column:1/-1}.att .due{grid-column:1/3;white-space:normal;align-self:center}.att .it form{grid-column:3}
+ .tabs{overflow-x:auto;scrollbar-width:none}.tabs a{white-space:nowrap;padding:12px}
+ .filter{display:grid;grid-template-columns:1fr 1fr}.filter label{flex-wrap:wrap}.filter input[type=date]{width:100%}.filter label:has([type=checkbox]){grid-column:1/-1;min-height:40px}.filter input[type=checkbox]{width:20px;height:20px}.filter .btn{justify-content:center}
+ table.inc td,table.inc th{padding:9px 8px;font-size:13px}table.data th{white-space:normal;vertical-align:bottom;min-width:64px}.scroll .inc td:first-child,.scroll .inc th:first-child{position:sticky;left:0;background:var(--panel);padding-left:12px}.scroll .inc tr.bad td:first-child{background:#2a0f11}
+ .measures{grid-template-columns:1fr}.detail{padding-left:10px;padding-right:10px}dl{font-size:13.5px;gap:5px 14px}.rowbar{padding:0 12px}.rule{padding:11px 14px}
+}

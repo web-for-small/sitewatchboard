@@ -15,7 +15,6 @@ import zoneinfo
 
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from flask.sessions import SecureCookieSessionInterface
-from markupsafe import Markup
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from . import __version__, accounts, acks, charts, forms, health, history, net, notify, rules
@@ -25,7 +24,7 @@ from .engine import check_port, check_site, duration
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONNECTORS = os.environ.get("SWB_CONNECTORS") or os.path.join(os.path.dirname(HERE), "connectors")
 OPEN_PAGES = {"login", "setup", "welcome"}
-CSP = ("default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; "
+CSP = ("default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; "
        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 
 
@@ -277,7 +276,7 @@ def create_app(db, engine, setup_code=None):
             mean = 2 if t.view == "checks" else heads.index("Average (ms)")
             points = [(i, None if r[1] == "Failed" else r[mean], f"{r[0]} · " + ("-" if r[mean] is None else f"{r[mean]:.0f} ms")) for i, r in enumerate(reversed(rows))]
             band = None if t.view == "checks" else [(r[mean + 1], r[mean + 2]) for r in reversed(rows)]
-            chart = Markup(charts.line(points, w=1100, h=150, label="Response time", band=band, xlabels=[(0, rows[-1][0]), (len(rows) - 1, rows[0][0])]))
+            chart = charts.both(points, wide=(1100, 150), label="Response time", band=band, xlabels=[(0, rows[-1][0]), (len(rows) - 1, rows[0][0])])
         kept = {k: request.args[k] for k in ("view", "from", "to", "failed") if request.args.get(k)}
         return render_template("data.html", m=m, t=t, views={k: v for k, v in history.VIEWS.items() if k != "health" or m["kind"] == "site"}, heads=heads, rows=rows, chart=chart, total=total, page=page, pages=(total - 1) // size + 1, kept=kept)
 

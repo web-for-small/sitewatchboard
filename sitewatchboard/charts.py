@@ -6,6 +6,8 @@ Hover = native SVG <title> tooltips on hit areas larger than the marks.
 import html
 import math
 
+from markupsafe import Markup
+
 BLUE = "#338ced"        # categorical slot 1, dark-mode step
 BLUE_BAND = "#338ced33"
 CRIT = "#dc3c3d"        # status critical
@@ -101,6 +103,11 @@ def line(points, w=300, h=90, ymax=None, unit="", label="", xlabels=None, refs=(
             out.append(f'<rect x="{X(i) - cw / 2:.1f}" y="{t}" width="{cw:.1f}" height="{h - t - b}" fill="transparent"><title>{E(tip)}</title></rect>')
     out.append("</svg>")
     return "".join(out)
+
+
+def both(points, wide, **options):
+    """A wide chart twice: the page shows the one that fits. Shrinking the wide one would make its text too small to read on a phone."""
+    return Markup(f'<div class="big-screen">{line(points, w=wide[0], h=wide[1], **options)}</div><div class="phone">{line(points, w=330, h=130, **options)}</div>')
 
 
 def bars(items, w=300, h=90, ymax=None, unit="", label="", xlabels=None, refs=(), color_fn=None, pad=(34, 6, 8, 16)):

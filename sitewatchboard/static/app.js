@@ -41,11 +41,19 @@
       document.cookie = "folded=" + closed.join(".") + "; path=/; max-age=31536000; samesite=lax" + (location.protocol === "https:" ? "; secure" : "");
     });
   });
+  // the menu on phones closes with Escape or a tap next to it
+  var menu = document.getElementById("menu");
+  if (menu) {
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") { menu.checked = false; } });
+    document.addEventListener("click", function (e) {
+      if (menu.checked && !e.target.closest("header")) { menu.checked = false; e.preventDefault(); e.stopPropagation(); }   // only close: do not press what is underneath
+    }, true);
+  }
   // keep the page fresh, but never while somebody is reading an open row
   var seconds = Number(document.body.dataset.refresh || 0);
   if (seconds) {
     setInterval(function () {
-      if (!document.hidden && !document.querySelector("details.fold[open] details.row[open]")) {
+      if (!document.hidden && !document.querySelector("details.fold[open] details.row[open], .menu:checked")) {
         if (location.hash) { history.replaceState(null, "", location.pathname + location.search); }
         location.reload();
       }

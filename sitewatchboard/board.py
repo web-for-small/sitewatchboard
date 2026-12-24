@@ -133,7 +133,7 @@ class Board:
         state = "na" if paused else "bad" if "bad" in (worst, live[0]) else "warn" if "warn" in (worst, live[0]) else "ok" if m["status"] == "up" else "na"
         view = {"m": m, "id": m["id"], "name": m["name"], "url": m["url"], "state": state, "live": live, "rec": rec, "days": days, "uptime": pct, "paused": paused,
                 "strip": self.strip(days), "spark": self.spark(values), "current": m["last_ms"] if m["last_ok"] else None, "busy": self.engine.busy(m["id"]), "history": history[:14],
-                "cells": self.cells(m, rec, alerts, paused), "alarms": [a for a in alerts if a["css"] != "info"], "infos": [a for a in alerts if a["css"] == "info"], "points": points,
+                "cells": self.cells(m, rec, alerts, paused), "alarms": [a for a in alerts if a["css"] != "info"], "infos": [a for a in alerts if a["css"] == "info"], "serious": m["status"] == "down" or any(a["css"] != "info" and not a["seen"] for a in alerts), "points": points,
                 "updates": sum(len(get(rec, "wp", k) or []) for k in ("plugins_to_update", "themes_to_update")) + (get(rec, "wp", "core_updates") or 0) if rec else 0,
                 "speed": get(rec, "psi", "mobile", "score"), "attention": [], "secret_missing": m["source"] == "plugin" and not m["secret"]}
         if not paused:
@@ -230,7 +230,7 @@ class Board:
 
     def charts(self, m, days, points, band, failed, labels, history):
         ends = [(0, f"{self.days[0]:%-d %b}"), (29, "today")]
-        out = [("Response time, last 24 hours", charts.line(points, w=560, h=120, label="Response time", xlabels=labels, band=band, fails=failed),
+        out = [("Response time, last 24 hours", charts.both(points, wide=(560, 120), label="Response time", xlabels=labels, band=band, fails=failed),
                 "Line: 30-minute average in ms. Band: fastest to slowest. Red marks: failed checks."),
                ("Uptime per day, 30 days", charts.line([(i, pct, f"{day:%a %-d %b} · " + ("no data" if pct is None else f"{int(pct * 100) / 100:.2f}%")) for i, (day, pct, _, _) in enumerate(days)],
                                                       w=270, h=100, ymin=95, ymax=100, unit="%", label="Uptime", xlabels=ends, refs=[(99, charts.CRIT, "99%")]), "")]

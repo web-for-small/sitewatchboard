@@ -28,6 +28,8 @@ Website monitoring you host yourself. One dashboard shows whether your websites 
 
 Alerts go to your phone ([ntfy](https://ntfy.sh)), to an email address or to a webhook.
 
+It works well on a phone too. Use *Add to Home Screen* in the browser of your phone, and it opens like an app.
+
 ## Install
 
 You need a small server with [Docker](https://docs.docker.com/engine/install/). It should not be the server your websites run on, otherwise both go down together.
