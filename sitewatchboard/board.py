@@ -1,0 +1,298 @@
+"""Turns stored results into what the pages show. No HTML here except the small SVG drawings."""
+import datetime as dt
+import html
+import json
+import os
+import time
+
+from markupsafe import Markup
+
+from . import charts
+from .engine import disk_state, duration
+from .health import get, notices
+
+E = html.escape
+
+
+class Board:
+    def __init__(self, db, engine):
+        self.db, self.engine = db, engine
+        self.tz, self.now = db.tz(), time.time()
+        self.today = dt.datetime.fromtimestamp(self.now, self.tz).date()
+        self.days = [self.today - dt.timedelta(days=29 - i) for i in range(30)]
+
+    # ---------- small helpers ----------
+    def local(self, ts, pattern="%a %-d %b %H:%M"):
+        return dt.datetime.fromtimestamp(ts, self.tz).strftime(pattern) if ts else "-"
+
+    def ago(self, ts):
+        return f"{duration(self.now - ts)} ago" if ts else "never"
+
+    def uptime(self, monitor_id):
+        rows = {r["day"]: r for r in self.db.all("SELECT * FROM uptime WHERE monitor_id=? AND day>=?", (monitor_id, self.days[0].isoformat()))}
+        out = []
+        for day in self.days:
+            r = rows.get(day.isoformat())
+            total = r["up_s"] + r["down_s"] if r else 0
+            out.append((day, 100 * r["up_s"] / total if total else None, r["down_s"] if r else 0, r["up_s"] if r else 0))
+        return out
+
+    @staticmethod
+    def percent(days):
+        up, down = sum(d[3] for d in days), sum(d[2] for d in days)
+        return int(10000 * up / (up + down)) / 100 if up + down else None
+
+    @staticmethod
+    def level(pct):
+        return "na" if pct is None else "ok" if pct >= 99.9 else "warn" if pct >= 99 else "bad"
+
+    def strip(self, days):
+        out = ['<svg class="strip" viewBox="0 0 208 16" role="img" aria-label="Uptime per day, last 30 days">']
+        for i, (day, pct, down, _) in enumerate(days):
+            tip = f"{day:%a %-d %b} · " + ("no data" if pct is None else f"{int(pct * 100) / 100:.2f}%" + (f" · down {duration(down)}" if down >= 1 else ""))
+            out.append(f'<rect class="{self.level(pct)}" x="{i * 7}" y="0" width="5" height="16" rx="1.5"><title>{E(tip)}</title></rect>')
+        return Markup("".join(out) + "</svg>")
+
+    @staticmethod
+    def spark(values, w=96, h=22):
+        points = [(i, v) for i, v in enumerate(values) if v is not None]
+        if len(points) < 2:
+            return ""
+        low, high = min(v for _, v in points), max(v for _, v in points)
+        span = (high - low) or 1
+        line = [f"{i * w / (len(values) - 1):.1f},{h - 3 - (v - low) / span * (h - 6):.1f}" for i, v in points]
+        x, y = line[-1].split(",")
+        return Markup(f'<svg class="sp" viewBox="0 0 {w} {h}" preserveAspectRatio="none" aria-hidden="true"><polyline points="{" ".join(line)}"/><circle cx="{x}" cy="{y}" r="2.2"/></svg>')
+
+    def last24(self, monitor_id):
+        """Response times of the last 24 hours in 30-minute steps."""
+        step, count = 1800, 48
+        start = (int(self.now) // step + 1) * step - step * count
+        rows = {r["b"]: r for r in self.db.all("""SELECT CAST((ts - ?) / ? AS INTEGER) AS b, avg(CASE WHEN ok THEN ms END) AS mean, min(CASE WHEN ok THEN ms END) AS low,
+                max(CASE WHEN ok THEN ms END) AS high, sum(NOT ok) AS failed FROM checks WHERE monitor_id=? AND ts>=? GROUP BY b""", (start, step, monitor_id, start))}
+        points, band, failed = [], [], []
+        for i in range(count):
+            r, clock = rows.get(i), self.local(start + i * step, "%H:%M")
+            bad = f" · {r['failed']} failed" if r and r["failed"] else ""
+            if bad:
+                failed.append(i)
+            if r and r["mean"] is not None:
+                points.append((i, r["mean"], f"{clock} · average {r['mean']:.0f} ms · {r['low']:.0f} to {r['high']:.0f} ms{bad}"))
+                band.append((r["low"], r["high"]))
+            else:
+                points.append((i, None, f"{clock} · no data{bad}"))
+                band.append((None, None))
+        labels = [(0, self.local(start, "%H:%M")), (24, self.local(start + 24 * step, "%H:%M")), (47, "now")]
+        return points, band, failed, labels
+
+    def daily(self, monitor_id, limit=30):
+        return [(r["day"], json.loads(r["data"])) for r in self.db.all("SELECT day, data FROM daily WHERE monitor_id=? ORDER BY day DESC LIMIT ?", (monitor_id, limit))]
+
+    # ---------- one website ----------
+    def site(self, m, detail=True):
+        history = self.daily(m["id"])
+        rec = history[0][1] if history else None
+        alarms, notes = [p[1] for p in json.loads(m["problems"])], notices(rec) if rec else []
+        days, (points, band, failed, labels) = self.uptime(m["id"]), self.last24(m["id"])
+        pct, values = self.percent(days), [p[1] for p in points]
+        known = [v for v in values if v is not None]
+        live = {"up": ("ok", "UP"), "down": ("bad", "DOWN"), "pending": ("warn", "CHECKING"), "new": ("na", "NEW")}[m["status"]] if m["state"] == "active" else ("na", "PAUSED")
+        paused = m["state"] != "active"
+        state = "na" if paused else "bad" if alarms or live[0] == "bad" else "warn" if notes or live[0] == "warn" else "ok" if m["status"] == "up" else "na"
+        view = {"m": m, "id": m["id"], "name": m["name"], "url": m["url"], "state": state, "live": live, "rec": rec, "days": days, "uptime": pct, "paused": paused,
+                "strip": self.strip(days), "spark": self.spark(values), "current": m["last_ms"] if m["last_ok"] else None, "busy": self.engine.busy(m["id"]), "history": history[:14],
+                "cells": self.cells(m, rec, pct, known, alarms, notes, paused), "alarms": alarms, "notices": notes, "points": points,
+                "updates": sum(len(get(rec, "wp", k) or []) for k in ("plugins_to_update", "themes_to_update")) + (get(rec, "wp", "core_updates") or 0) if rec else 0,
+                "speed": get(rec, "psi", "mobile", "score"), "attention": [], "secret_missing": m["source"] == "plugin" and not m["secret"]}
+        if not paused:
+            add = view["attention"].append
+            if m["status"] == "down":
+                add({"rank": 0, "kind": "Down", "css": "bad", "text": m["last_msg"], "due": f"for {duration(self.now - (m['first_fail'] or self.now))}", "due_css": "now"})
+            for text in alarms:
+                add({"rank": 1, "kind": "Alarm", "css": "bad", "text": text, "due": "alert sent", "due_css": "now"})
+            for kind, text, left in notes:
+                if kind == "Update":
+                    if any("Updates waiting" in a or "WordPress" in a for a in alarms) and not left:
+                        continue
+                    add({"rank": 2 + (left or 0) / 100, "kind": "Update", "css": "upd", "text": text,
+                         "due": f"alarm in {left} day{'s' if left != 1 else ''}" if left else "alarm today", "due_css": "now" if not left else "soon" if left <= 2 else ""})
+                else:
+                    add({"rank": 3, "kind": "Watch", "css": "watch", "text": text, "due": "no alarm yet", "due_css": ""})
+        if detail:
+            view["boxes"], view["charts"] = self.boxes(rec), self.charts(m, days, points, band, failed, labels, history)
+        return view
+
+    def cells(self, m, rec, pct, known, alarms, notes, paused):
+        """The middle columns of a table row: (label, main text, small text, state, tooltip)."""
+        if not rec:
+            text = "paused" if paused else "first check soon"
+            return [(label, "-", text if label == "Speed" else "", "na", "") for label in ("Speed", "WordPress", "Errors", "Security", "Mail", "Renewals")]
+        out, wp = [], rec.get("wp") or {}
+        mobile, desktop = get(rec, "psi", "mobile", "score"), get(rec, "psi", "desktop", "score")
+        out.append(("Speed", "-", "failed" if rec.get("psi") else "", "na", get(rec, "psi", "mobile", "error") or "Not measured") if mobile is None else
+                   ("Speed", str(mobile), f"desktop {'-' if desktop is None else desktop}", "bad" if mobile < 50 else "warn" if mobile < 90 else "ok", "Google PageSpeed score, mobile"))
+        inside = rec.get("plugin_error") or rec.get("ssh_error")
+        if not wp:
+            out.append(("WordPress", "no data" if inside else "-", "", "warn" if inside else "na", inside or "Not connected"))
+        else:
+            update = next((n for n in notes if n[0] == "Update"), None)
+            out.append(("WordPress", wp.get("version") or "?", update[1] if update else "up to date", ("warn" if update[2] else "bad") if update else "ok", update[1] if update else ""))
+        fatal, errors, server = rec.get("php_fatals") or 0, rec.get("php_errors") or 0, get(rec, "log", "http_5xx") or 0
+        if "php_errors" not in rec and not rec.get("log"):
+            out.append(("Errors", "-", "", "na", "Needs the WordPress connection"))
+        else:
+            text = " · ".join(t for n, t in ((fatal, f"fatal {fatal}"), (errors > fatal, f"PHP {errors}"), (server, f"5xx {server}")) if n) or "none"
+            out.append(("Errors", text, "yesterday", "bad" if fatal or server >= 20 else "warn" if errors >= 5 or server else "ok", ""))
+        headers, listed, core = get(rec, "http", "sec_headers"), get(rec, "blacklist", "listed"), wp.get("core_checksums_ok")
+        logins, spam = get(rec, "log", "auth", "login_posts") or 0, any("Spam words" in a for a in alarms)
+        if headers is None:
+            out.append(("Security", "-", "", "na", ""))
+        else:
+            main, level = ("files changed", "bad") if core is False else ("blacklisted", "bad") if listed else ("spam words", "bad") if spam else \
+                (f"{logins} logins", "warn") if logins >= 50 else ("few headers", "ok") if headers < 3 else ("OK", "ok")
+            out.append(("Security", main, f"headers {headers}/6" + (" · core ✓" if core else ""), level, f"{headers} of 6 recommended security headers are set"))
+        mail = rec.get("mail") or {}
+        if not mail or mail.get("error"):
+            out.append(("Mail", "-", "", "na", mail.get("error") or "Not checked"))
+        else:
+            missing = [n for n, bad in (("SPF", not mail["spf"]), ("DMARC", not mail["dmarc"])) if bad]
+            out.append(("Mail", " and ".join(missing) + " missing" if missing else "OK", f"DMARC {mail['dmarc']}" if mail["dmarc"] else "", "ok",
+                        "DNS records that protect the domain against fake emails"))
+        tls, domain = rec.get("tls_days"), rec.get("domain_days")
+        order = ["na" if tls is None else "bad" if tls < 14 else "warn" if tls < 21 else "ok", "na" if domain is None else "bad" if domain < 30 else "warn" if domain < 60 else "ok"]
+        texts = [f"SSL {tls} d" if tls is not None else "SSL n/a", f"domain {domain} d" if domain is not None else "domain n/a"]
+        level = next((s for s in ("bad", "warn", "ok") if s in order), "na")
+        first = order.index(level)              # the more urgent one goes on top
+        out.append(("Renewals", texts[first], texts[1 - first], level, "Days until the SSL certificate and the domain name expire"))
+        return out
+
+    def boxes(self, rec):
+        if not rec:
+            return []
+        out, wp, log, web = [], rec.get("wp") or {}, rec.get("log") or {}, rec.get("http") or {}
+        yes = lambda v: "yes" if v else "no"
+        unit = lambda v, u: "-" if v is None else f"{v} {u}"
+        if wp:
+            out.append(("WordPress", [("Version", wp.get("version")), ("PHP", wp.get("php")), ("Active plugins", wp.get("plugins_active")), ("Administrators", wp.get("admins")),
+                                      ("Database", unit(wp.get("db_mb"), "MB")), ("Autoloaded options", unit(wp.get("autoload_kb"), "KB")), ("Overdue tasks", wp.get("cron_overdue")),
+                                      ("Core files", "could not be checked" if wp.get("core_checksums_ok") is None else "OK" if wp["core_checksums_ok"] else f"{wp.get('core_modified')} changed, {wp.get('core_missing')} missing"),
+                                      ("Sign-up open", yes(wp.get("registration_open"))), ("New users yesterday", wp.get("new_users"))]))
+            waiting = rec.get("updates_waiting") or {}
+            rows = [(f"WordPress {wp.get('core_update_version')}", f"{rec.get('core_waiting_days')} day(s), {wp.get('core_update_type')}")] if wp.get("core_updates") else []
+            rows += [(i.split(":", 1)[1], f"{i.split(':', 1)[0]}, {n} day(s)") for i, n in sorted(waiting.items(), key=lambda x: (-x[1], x[0]))]
+            out.append(("Updates waiting", rows or [("Everything is up to date", "")]))
+        if log:
+            auth = log.get("auth") or {}
+            out.append(("Traffic yesterday", [("Requests", log.get("requests")), ("Data", unit(log.get("mb"), "MB")), ("4xx / 5xx", f"{log.get('http_4xx')} / {log.get('http_5xx')}"),
+                                              ("Login attempts", auth.get("login_posts")), ("Successful logins", auth.get("login_ok")), ("Sign-up attempts", auth.get("register_posts")),
+                                              ("Different addresses", auth.get("unique_ips"))]))
+        if rec.get("php_error_groups"):
+            out.append(("PHP errors yesterday", [(g["msg"], f"{g['n']}×") for g in rec["php_error_groups"]]))
+        speed = rec.get("psi") or {}
+        out.append(("Homepage", [("Answer", web.get("error") or f"HTTP {web.get('status')}"), ("First byte", unit(web.get("ttfb_ms"), "ms")), ("Full HTML", unit(web.get("total_ms"), "ms")),
+                                 ("HTML size", unit(web.get("html_kb"), "KB")), ("Server", web.get("server") or "-"), ("Cache", web.get("cache") or "-")]))
+        if speed:
+            rows = []
+            for kind in ("mobile", "desktop"):
+                s = speed.get(kind) or {}
+                rows.append((kind.capitalize(), s["error"] if "error" in s else f"{s.get('score')} · LCP {s.get('lcp_ms', 0) / 1000:.1f} s · CLS {s.get('cls')} · {s.get('page_kb')} KB"))
+            out.append(("PageSpeed", rows))
+        mail, black = rec.get("mail") or {}, rec.get("blacklist") or {}
+        rows = [("SSL expires in", unit(rec.get("tls_days"), "days")), ("Domain", rec.get("domain") or "shared host, not checked"), ("Domain expires in", unit(rec.get("domain_days"), "days"))]
+        if mail and not mail.get("error"):
+            rows += [("Mail server (MX)", yes(mail["mx"])), ("SPF", yes(mail["spf"])), ("DMARC", mail["dmarc"] or "no")]
+        rows += [("Server address", black.get("ip") or "-"), ("On a spam blacklist", ", ".join(black.get("listed") or []) or "no")]
+        out.append(("Domain and mail", rows))
+        return [(title, [(k, "-" if v is None else v) for k, v in rows]) for title, rows in out]
+
+    def charts(self, m, days, points, band, failed, labels, history):
+        ends = [(0, f"{self.days[0]:%-d %b}"), (29, "today")]
+        out = [("Response time, last 24 hours", charts.line(points, w=560, h=120, label="Response time", xlabels=labels, band=band, fails=failed),
+                "Line: 30-minute average in ms. Band: fastest to slowest. Red marks: failed checks."),
+               ("Uptime per day, 30 days", charts.line([(i, pct, f"{day:%a %-d %b} · " + ("no data" if pct is None else f"{int(pct * 100) / 100:.2f}%")) for i, (day, pct, _, _) in enumerate(days)],
+                                                      w=270, h=100, ymin=95, ymax=100, unit="%", label="Uptime", xlabels=ends, refs=[(99, charts.CRIT, "99%")]), "")]
+        by_day = dict(history)
+        records = [(d, by_day.get(d.isoformat())) for d in self.days]
+        if any(get(r, "psi", "mobile", "score") is not None for _, r in records):
+            out.append(("PageSpeed mobile, 30 days", charts.line([(i, get(r, "psi", "mobile", "score"), f"{d:%a %-d %b} · mobile {get(r, 'psi', 'mobile', 'score')}") for i, (d, r) in enumerate(records)],
+                                                                w=270, h=100, ymax=100, label="PageSpeed", xlabels=ends, refs=[(90, charts.WARN, "90")]), ""))
+        for title, path in (("Requests per day", ("log", "requests")), ("Login attempts per day", ("log", "auth", "login_posts"))):
+            if any(get(r, *path) is not None for _, r in records):
+                out.append((title, charts.bars([(get(r, *path), f"{d - dt.timedelta(days=1):%a %-d %b} · {get(r, *path)}") if get(r, *path) is not None else (None, "") for d, r in records],
+                                               w=270, h=100, label=title, xlabels=ends), "From the server log of the day before"))
+        return [(title, Markup(svg), note) for title, svg, note in out]
+
+    # ---------- servers, jobs, hosting accounts ----------
+    def card(self, m):
+        days = self.uptime(m["id"])
+        paused = m["state"] != "active"
+        css, word = ("na", "Paused") if paused else {"up": ("ok", "OK"), "down": ("bad", "Problem"), "pending": ("warn", "Checking"), "new": ("na", "Waiting for first report" if m["kind"] == "push" else "New")}[m["status"]]
+        rows = []
+        if m["kind"] == "push":
+            rows += [("Last report", self.ago(m["last_check"])), ("Expected every", duration(m["interval_s"]))]
+        else:
+            rows += [("Address", f"{m['host']}:{m['port']}"), ("Response", f"{m['last_ms']:.0f} ms" if m["last_ms"] is not None else "-")]
+        rows += [("Message", m["last_msg"])] if m["last_msg"] else []
+        rows += [(k, v) for k, v in json.loads(m["details"]).items()]
+        view = {"id": m["id"], "m": m, "name": m["name"], "state": css, "word": word, "rows": rows, "strip": self.strip(days), "uptime": self.percent(days), "days": days, "paused": paused, "attention": []}
+        if m["status"] == "down" and not paused:
+            view["attention"].append({"rank": 0, "kind": "Down", "css": "bad", "text": m["last_msg"], "due": f"for {duration(self.now - (m['first_fail'] or self.now))}", "due_css": "now"})
+        return view
+
+    def account(self, c):
+        data = json.loads(c["last_data"]) if c["last_data"] else None
+        alarms = [p[1] for p in json.loads(c["problems"])]
+        rows = [] if not data or data.get("error") else [("Disk", f"{data['disk_gb']} GB" + (f" · {data['disk_pct']}%" if data.get("disk_pct") is not None else "")), ("Files", f"{data['files']:,}"), ("Databases", f"{data['db_mb']} MB")]
+        return {"id": c["id"], "name": c["name"], "state": "bad" if alarms else "ok" if data else "na", "word": "Problem" if alarms else "OK" if data else "Not checked yet", "rows": rows + [("Message", a) for a in alarms],
+                "checked": self.ago(data["checked"]) if data else "never",
+                "attention": [{"rank": 1, "kind": "Alarm", "css": "bad", "text": a, "due": "alert sent", "due_css": "now"} for a in alarms]}
+
+    def self_card(self):
+        (disk, pct), size = disk_state(self.engine.data_dir), sum(os.path.getsize(p) for p in (self.db.path, self.db.path + "-wal") if os.path.exists(p)) / 1e6
+        state = "bad" if self.engine.offline else disk
+        return {"state": state, "word": "No internet connection" if self.engine.offline else "Disk almost full" if disk != "ok" else "OK",
+                "rows": [("Disk used", f"{pct:.0f}%"), ("Database", f"{size:.1f} MB"), ("Outside watchdog", "on" if self.db.get("watchdog_url") else "not set")]}
+
+    # ---------- pages ----------
+    def outages(self, days=14, monitor_id=None, limit=30):
+        where, args = (" AND o.monitor_id=?", (monitor_id,)) if monitor_id else ("", ())
+        rows = self.db.all(f"""SELECT o.*, m.name FROM outages o JOIN monitors m ON m.id = o.monitor_id WHERE m.state != 'archived'
+                               AND (o.ended IS NULL OR o.ended >= ?){where} ORDER BY o.started DESC LIMIT {int(limit)}""", (self.now - days * 86400, *args))
+        return [{"id": r["monitor_id"], "name": r["name"], "started": self.local(r["started"]), "lasted": duration((r["ended"] or self.now) - r["started"]),
+                 "open": r["ended"] is None, "reason": r["reason"], "note": r["note"]} for r in rows]
+
+    def page(self):
+        monitors = self.db.all("SELECT * FROM monitors WHERE state != 'archived' ORDER BY name NOT LIKE '★%', name COLLATE NOCASE")
+        sites = [self.site(m) for m in monitors if m["kind"] == "site"]
+        cards = [self.card(m) for m in monitors if m["kind"] != "site"]
+        accounts = [self.account(c) for c in self.db.all("SELECT * FROM connections ORDER BY name")]
+        groups = []
+        for g in [*self.db.all("SELECT * FROM groups ORDER BY position, id"), None]:
+            members = [s for s in sites if s["m"]["group_id"] == (g["id"] if g else None)]
+            if members or (g and sites):
+                bad, warn = sum(s["state"] == "bad" for s in members), sum(s["state"] == "warn" for s in members)
+                note = " · ".join(t for t in (f"{len(members)} site{'s' if len(members) != 1 else ''}", f"{bad} with alarms" if bad else "", f"{warn} with notices" if warn else "") if t) if members else ""
+                groups.append({"name": g["name"] if g else "Other websites", "sites": members, "note": note})
+        attention = []
+        for anchor, items in (("site", sites), ("card", cards), ("account", accounts)):
+            for item in items:
+                attention += [{**a, "name": item["name"], "href": f"#{anchor}-{item['id']}"} for a in item["attention"]]
+        attention.sort(key=lambda a: (a["rank"], a["name"].lower()))
+        me = self.self_card()
+        live = [s for s in sites if not s["paused"]]
+        states = [x["state"] for x in [*live, *cards, *accounts, me]]
+        bad, warn = states.count("bad"), states.count("warn")
+        total = [d for s in live for d in s["days"]]
+        speeds = [s["speed"] for s in live if s["speed"] is not None]
+        now_ms = [s["current"] for s in live if s["current"] is not None]
+        updates, up, fleet = sum(s["updates"] for s in live), sum(s["m"]["status"] == "up" for s in live), self.percent(total)
+        waiting = sum(s["m"]["status"] in ("new", "pending") for s in live)
+        tiles = [("Websites up", f"{up} / {len(live)}", f"{waiting} being checked" if waiting else "right now", "bad" if up + waiting < len(live) else "ok" if live else "na"),
+                 ("Uptime, 30 days", f"{fleet:.2f}%" if fleet is not None else "-", "all websites together", self.level(fleet)),
+                 ("Response now", f"{sorted(now_ms)[len(now_ms) // 2]:.0f} ms" if now_ms else "-", "typical website", "ok" if now_ms else "na"),
+                 ("Updates waiting", str(updates), "WordPress, plugins and themes", "warn" if updates else "ok"),
+                 ("PageSpeed mobile", f"{round(sum(speeds) / len(speeds))}" if speeds else "-", f"average, lowest {min(speeds)}" if speeds else "not measured", "na" if not speeds else "ok" if min(speeds) >= 90 else "warn")]
+        broken = [c["name"] for c in self.db.all("SELECT name FROM channels WHERE enabled=1 AND last_error != ''")]
+        return {"groups": groups, "cards": cards, "accounts": accounts, "me": me, "attention": attention, "tiles": tiles, "outages": self.outages(),
+                "state": "bad" if bad else "warn" if warn else "ok", "summary": f"{bad} with problems" + (f" · {warn} with notices" if warn else "") if bad else f"All OK · {warn} with notices" if warn else "Everything is OK",
+                "broken_channels": broken, "no_channels": not self.db.one("SELECT 1 FROM channels WHERE enabled=1"), "updated": self.local(self.now), "empty": not monitors and not accounts}

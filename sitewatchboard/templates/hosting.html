@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">Hosting accounts</h2>
+<p>Optional. Reads WordPress details, server logs and disk use from a cPanel account over SSH. Websites on other hosts can use the WordPress plugin instead.</p>
+{% for a in accounts %}<div class="box item{{ ' bad' if a.state == 'bad' }}"><h3>{{ a.name }}</h3><p>{{ a.c.target }} · {{ a.used }} website{{ "s" if a.used != 1 }} · tested {{ a.checked }}</p>{{ ui.kv(a.rows) }}
+<div class="actions">{{ ui.action(url_for("hosting_action", connection_id=a.id, action="test"), "Test connection", "primary") }}<a class="btn" href="{{ url_for('hosting_edit', connection_id=a.id) }}">Edit</a>{{ ui.action(url_for("hosting_action", connection_id=a.id, action="delete"), "Remove", "danger") }}</div></div>
+{% else %}<p class="quiet">No hosting accounts yet.</p>{% endfor %}
+<p><a class="btn primary" href="{{ url_for('hosting_new') }}">Add hosting account</a></p>
+{% endblock %}

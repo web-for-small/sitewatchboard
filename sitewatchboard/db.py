@@ -1,0 +1,163 @@
+"""SQLite storage: schema, upgrades and small query helpers.
+
+One process with several threads uses this file. Every thread gets its own connection;
+writes go through `write()`, which holds one lock so SQLite never reports "database is locked".
+"""
+import contextlib
+import datetime as dt
+import json
+import os
+import sqlite3
+import threading
+import time
+from zoneinfo import ZoneInfo
+
+MIGRATIONS = [
+    # 1: first release
+    """
+    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE groups (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, position INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE connections (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, target TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 22,
+        php TEXT NOT NULL DEFAULT 'php', script TEXT NOT NULL DEFAULT 'bin/site-metrics.php',
+        last_day TEXT, last_data TEXT, problems TEXT NOT NULL DEFAULT '[]');
+    CREATE TABLE monitors (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('site', 'port', 'push')),
+        name TEXT NOT NULL,
+        group_id INTEGER REFERENCES groups(id),
+        state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'paused', 'archived')),
+        url TEXT, host TEXT, port INTEGER, keyword TEXT NOT NULL DEFAULT '',
+        interval_s INTEGER NOT NULL DEFAULT 120,
+        source TEXT NOT NULL DEFAULT 'none' CHECK (source IN ('none', 'plugin', 'ssh')),
+        want_speed INTEGER NOT NULL DEFAULT 1, want_mail INTEGER NOT NULL DEFAULT 1,
+        secret TEXT NOT NULL DEFAULT '', connection_id INTEGER REFERENCES connections(id),
+        docroot TEXT NOT NULL DEFAULT '', logname TEXT NOT NULL DEFAULT '',
+        token TEXT UNIQUE, details TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'up', 'pending', 'down')),
+        fails INTEGER NOT NULL DEFAULT 0, first_fail REAL, last_check REAL, last_ok INTEGER, last_ms REAL,
+        last_msg TEXT NOT NULL DEFAULT '', last_alert REAL,
+        problems TEXT NOT NULL DEFAULT '[]', created REAL NOT NULL, since REAL NOT NULL);
+    CREATE TABLE checks (monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+        ts REAL NOT NULL, ok INTEGER NOT NULL, ms REAL, msg TEXT NOT NULL DEFAULT '');
+    CREATE INDEX checks_monitor_ts ON checks (monitor_id, ts);
+    CREATE INDEX checks_ts ON checks (ts);
+    CREATE TABLE uptime (monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE, day TEXT NOT NULL,
+        up_s REAL NOT NULL DEFAULT 0, down_s REAL NOT NULL DEFAULT 0, checks INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (monitor_id, day));
+    CREATE TABLE outages (id INTEGER PRIMARY KEY, monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+        started REAL NOT NULL, ended REAL, reason TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '');
+    CREATE INDEX outages_started ON outages (started);
+    CREATE TABLE daily (monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE, day TEXT NOT NULL,
+        data TEXT NOT NULL, PRIMARY KEY (monitor_id, day));
+    CREATE TABLE channels (id INTEGER PRIMARY KEY, type TEXT NOT NULL CHECK (type IN ('ntfy', 'email', 'webhook')),
+        name TEXT NOT NULL, config TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, last_ok REAL, last_error TEXT NOT NULL DEFAULT '');
+    CREATE TABLE outbox (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        message TEXT NOT NULL, created REAL NOT NULL, tries INTEGER NOT NULL DEFAULT 0, next_try REAL NOT NULL);
+    """,
+]
+
+DEFAULTS = {
+    "board_name": "SiteWatchBoard", "timezone": "UTC", "daily_time": "06:30", "public_url": "",
+    "psi_key": "", "watchdog_url": "", "fails_to_alert": 3, "reminder_hours": 6,
+    "username": "", "password_hash": "", "session_epoch": 1,
+}
+
+
+class Database:
+    def __init__(self, path):
+        self.path = path
+        self._local = threading.local()
+        self._lock = threading.RLock()
+        self._upgrade()
+
+    # ---------- connections ----------
+    def _con(self):
+        con = getattr(self._local, "con", None)
+        if con is None:
+            con = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+            con.row_factory = sqlite3.Row
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("PRAGMA synchronous=NORMAL")
+            con.execute("PRAGMA foreign_keys=ON")
+            self._local.con = con
+        return con
+
+    def all(self, sql, args=()):
+        return self._con().execute(sql, args).fetchall()
+
+    def one(self, sql, args=()):
+        return self._con().execute(sql, args).fetchone()
+
+    @contextlib.contextmanager
+    def write(self):
+        """One transaction. Nested use joins the outer transaction."""
+        with self._lock:
+            con = self._con()
+            if con.in_transaction:
+                yield con
+                return
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                yield con
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+            con.execute("COMMIT")
+
+    def run(self, sql, args=()):
+        with self.write() as con:
+            return con.execute(sql, args)
+
+    # ---------- schema ----------
+    def _upgrade(self):
+        con = self._con()
+        have = con.execute("PRAGMA user_version").fetchone()[0]
+        if have > len(MIGRATIONS):
+            raise SystemExit(f"The database is from a newer version (schema {have}). Update SiteWatchBoard, or restore an older backup.")
+        if have == len(MIGRATIONS):
+            return
+        if have > 0:
+            stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+            copy = f"{self.path}.before-schema-{len(MIGRATIONS)}-{stamp}"
+            con.execute("VACUUM INTO ?", (copy,))
+            os.chmod(copy, 0o600)
+            print(f"Database backed up to {copy}", flush=True)
+        for number in range(have, len(MIGRATIONS)):
+            # executescript commits on its own, so the transaction is written into the script
+            try:
+                con.executescript(f"BEGIN IMMEDIATE;{MIGRATIONS[number]};PRAGMA user_version={number + 1};COMMIT;")
+            except sqlite3.Error:
+                if con.in_transaction:
+                    con.execute("ROLLBACK")
+                raise
+
+    # ---------- settings ----------
+    def get(self, key):
+        row = self.one("SELECT value FROM settings WHERE key=?", (key,))
+        return json.loads(row[0]) if row else DEFAULTS.get(key)
+
+    def set(self, **values):
+        with self.write() as con:
+            for key, value in values.items():
+                con.execute("INSERT INTO settings VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value=excluded.value", (key, json.dumps(value)))
+
+    # ---------- time ----------
+    def tz(self):
+        try:
+            return ZoneInfo(self.get("timezone"))
+        except Exception:
+            return ZoneInfo("UTC")
+
+    def day(self, ts=None):
+        return dt.datetime.fromtimestamp(time.time() if ts is None else ts, self.tz()).date().isoformat()
+
+    # ---------- housekeeping ----------
+    def cleanup(self, now=None):
+        now = now or time.time()
+        with self.write() as con:
+            con.execute("DELETE FROM checks WHERE ts < ?", (now - 14 * 86400,))
+            con.execute("DELETE FROM outages WHERE ended IS NOT NULL AND ended < ?", (now - 400 * 86400,))
+            old = self.day(now - 400 * 86400)
+            con.execute("DELETE FROM uptime WHERE day < ?", (old,))
+            con.execute("DELETE FROM daily WHERE day < ?", (old,))

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">Alerts</h2>
+<p>You get a message after {{ setting("fails_to_alert") }} failed check{{ "s" if setting("fails_to_alert") != 1 }}, when a website works again, and when the daily check finds a problem.{% if setting("reminder_hours") %} A reminder follows every {{ setting("reminder_hours") }} hour{{ "s" if setting("reminder_hours") != 1 }} while it is down.{% endif %}</p>
+{% for c in channels %}<div class="box item{{ ' bad' if c.last_error and c.enabled }}"><h3>{{ c.name }}{{ "" if c.enabled else " (off)" }}</h3>
+<p>{{ {"ntfy": "ntfy", "email": "Email", "webhook": "Webhook"}[c.type] }} · last sent: {{ c.last }}{% if c.waiting %} · {{ c.waiting }} waiting{% endif %}</p>
+{% if c.last_error %}<p class="pill bad">{{ c.last_error }}</p>{% endif %}
+<div class="actions">{{ ui.action(url_for("channel_action", channel_id=c.id, action="test"), "Send test", "primary") }}<a class="btn" href="{{ url_for('channel_edit', channel_id=c.id) }}">Edit</a>
+{{ ui.action(url_for("channel_action", channel_id=c.id, action="toggle"), "Turn off" if c.enabled else "Turn on") }}{{ ui.action(url_for("channel_action", channel_id=c.id, action="delete"), "Delete", "danger") }}</div></div>
+{% else %}<p class="flash warn">Nobody gets alerts yet.</p>{% endfor %}
+<p><a class="btn primary" href="{{ url_for('channel_new') }}">Add an alert</a></p>
+{% endblock %}

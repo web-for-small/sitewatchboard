@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block title %}{{ s.name }} · {{ board_name }}{% endblock %}
+{% block body %} data-refresh="{{ 10 if s.busy or m.status in ('new', 'pending') else 60 }}"{% endblock %}
+{% block content %}
+<p class="crumb"><a href="{{ url_for('index') }}">← Dashboard</a></p>
+<div class="title"><span class="dot {{ s.state }}"></span><h2 class="big">{{ s.name }}</h2>
+<span class="quiet">{% if m.state == "archived" %}In the archive{% elif m.kind == "site" %}{{ s.live[1]|capitalize }}{% else %}{{ s.word }}{% endif %}{% if s.uptime is not none %} · {{ "%.2f%%"|format(s.uptime) }} uptime in 30 days{% endif %}</span></div>
+{% if m.kind == "site" %}<p class="quiet"><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.url }} ↗</a> · checked every {{ INTERVALS.get(m.interval_s, duration(m.interval_s)) }}</p>{% endif %}
+{{ ui.buttons(m, s.busy) }}
+{% if m.status == "down" and m.state == "active" %}<p class="flash bad">Down: {{ m.last_msg }}</p>{% endif %}
+{% if report %}
+<div class="box"><h4>Report address</h4>
+<p>Call this address at the end of the job. If nothing arrives for {{ duration(m.interval_s) }}, you get an alert. Keep it private.</p>
+<pre>{{ report }}</pre>
+<p>Job finished:</p><pre>curl -fsS "{{ report }}?status=up&amp;msg=OK"</pre>
+<p>Job failed:</p><pre>curl -fsS "{{ report }}?status=down&amp;msg=what+went+wrong"</pre>
+<p>With extra lines for the dashboard card:</p><pre>curl -fsS -H "Content-Type: application/json" -d '{"status":"up","msg":"OK","details":{"Size":"4.1 GB","Files":"262000"}}' "{{ report }}"</pre></div>
+{% endif %}
+{% if m.kind == "site" %}{{ ui.site_detail(s) }}
+{% if s.history %}<h2>Last {{ s.history|length }} health check{{ "s" if s.history|length != 1 }}</h2>
+<div class="scroll"><table class="inc"><tr><th>Day</th><th>Uptime</th><th>Response</th><th>Speed</th><th>PHP errors</th><th>Updates waiting</th><th>SSL days</th></tr>
+{% for day, r in s.history %}<tr><td>{{ day }}</td><td>{{ r.uptime_24h ~ "%" if r.uptime_24h is not none else "-" }}</td><td>{{ r.resp_24h ~ " ms" if r.resp_24h is not none else "-" }}</td><td>{{ (r.psi or {}).get("mobile", {}).get("score", "-") }}</td><td>{{ r.get("php_errors", "-") }}</td><td>{{ (r.updates_waiting|length) + (1 if (r.wp or {}).core_updates else 0) if r.wp else "-" }}</td><td>{{ r.tls_days if r.tls_days is not none else "-" }}</td></tr>{% endfor %}
+</table></div>{% endif %}
+{% else %}<div class="detail">{% if charts %}<div class="box wide charts">{% for title, svg, note in charts %}<figure><figcaption>{{ title }}</figcaption>{{ svg }}{% if note %}<small>{{ note }}</small>{% endif %}</figure>{% endfor %}</div>{% endif %}<div class="box"><h4>Now</h4>{{ ui.kv(s.rows) }}</div></div>{% endif %}
+<h2>Outages</h2>{{ ui.outage_table(outages, false) }}
+<h2>Latest {{ "reports" if m.kind == "push" else "checks" }}</h2>
+{% if recent %}<div class="scroll"><table class="inc"><tr><th>Time</th><th>Result</th><th>Response</th><th>Message</th></tr>
+{% for r in recent %}<tr{{ ' class="bad"'|safe if not r.ok }}><td>{{ r.when }}</td><td>{{ "OK" if r.ok else "Failed" }}</td><td>{{ "%.0f ms"|format(r.ms) if r.ms is not none else "-" }}</td><td class="msg">{{ r.msg }}</td></tr>{% endfor %}</table></div>
+{% else %}<p class="quiet">Nothing yet.</p>{% endif %}
+{% endblock %}

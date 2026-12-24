@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>{% block title %}{{ title or board_name }}{% endblock %}</title>
+<link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=version) }}">
+<script src="{{ url_for('static', filename='app.js', v=version) }}" defer></script>
+</head>
+<body{% block body %}{% endblock %}>
+<header><div class="hd">
+<h1><a href="{{ url_for('index') if logged_in else '#' }}">{{ board_name }}</a></h1>
+{% block state %}{% endblock %}
+{% if logged_in %}
+<nav>
+<a class="btn primary" href="{{ url_for('monitor_new') }}">Add website</a>
+<a href="{{ url_for('index') }}">Dashboard</a>
+<a href="{{ url_for('alerts') }}">Alerts</a>
+<a href="{{ url_for('hosting') }}">Hosting</a>
+<a href="{{ url_for('archive') }}">Archive</a>
+<a href="{{ url_for('settings') }}">Settings</a>
+<form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><button class="link">Log out</button></form>
+</nav>
+{% endif %}
+</div></header>
+<main{% block main %}{% endblock %}>
+{% if unsafe %}
+<p class="flash warn">This page is not using HTTPS, so your password can be read on the way. See "HTTPS" in the README.</p>
+{% endif %}
+{% for kind, text in get_flashed_messages(with_categories=true) %}
+<p class="flash {{ kind }}" role="status">{{ text }}</p>
+{% endfor %}
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

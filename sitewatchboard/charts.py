@@ -1,0 +1,141 @@
+"""Small server-side SVG charts, drawn without JavaScript.
+
+Single-series charts only: one blue line/bar per chart, status red/amber reserved for thresholds and failures.
+Hover = native SVG <title> tooltips on hit areas larger than the marks.
+"""
+import html
+import math
+
+BLUE = "#338ced"        # categorical slot 1, dark-mode step
+BLUE_BAND = "#338ced33"
+CRIT = "#dc3c3d"        # status critical
+WARN = "#fbb315"        # status warning
+GRID = "#262c36"
+INK2 = "#8b949e"        # secondary text
+E = lambda x: html.escape(str(x))
+
+
+def nice_max(v):
+    if v <= 0:
+        return 1
+    exp = 10 ** math.floor(math.log10(v))
+    for m in (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10):
+        if v <= m * exp:
+            return m * exp
+    return 10 * exp
+
+
+def _frame(w, h, pad, ymax, unit, ticks=2):
+    """Recessive grid: baseline + `ticks` horizontal lines with labels on the left."""
+    l, r, t, b = pad
+    out = []
+    for i in range(ticks + 1):
+        v = ymax * i / ticks
+        y = t + (h - t - b) * (1 - i / ticks)
+        out.append(f'<line x1="{l}" x2="{w - r}" y1="{y:.1f}" y2="{y:.1f}" stroke="{GRID}" stroke-width="1"/>')
+        if i:
+            out.append(f'<text x="{l - 4}" y="{y + 3.5:.1f}" text-anchor="end" font-size="10" fill="{INK2}">{v:g}{unit}</text>')
+    return out
+
+
+def empty(w, h, msg):
+    return (f'<svg class="ch" viewBox="0 0 {w} {h}" width="100%" role="img" aria-label="{E(msg)}">'
+            f'<rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="6" fill="none" stroke="{GRID}" stroke-dasharray="4 4"/>'
+            f'<text x="{w / 2}" y="{h / 2 + 4}" text-anchor="middle" font-size="11" fill="{INK2}">{E(msg)}</text></svg>')
+
+
+def line(points, w=300, h=90, ymax=None, unit="", label="", xlabels=None, refs=(), fails=(), band=None, ymin=0, pad=(34, 6, 8, 16)):
+    """points: [(x_index, value or None, tooltip)] on a fixed x grid of len(points).
+    refs: [(value, color, text)] threshold lines. fails: x indexes to mark red at the baseline.
+    band: [(lo, hi)] per point (light band behind the line)."""
+    vals = [p[1] for p in points if p[1] is not None]
+    if len(vals) < 2:
+        return empty(w, h, "Collecting data")
+    l, r, t, b = pad
+    ymax = ymax or nice_max(max(vals + [rv for rv, _, _ in refs]) * 1.1)
+    n = len(points)
+    X = lambda i: l + (w - l - r) * (i / (n - 1) if n > 1 else 0.5)
+    Y = lambda v: t + (h - t - b) * (1 - (min(max(v, ymin), ymax) - ymin) / (ymax - ymin))
+    out = [f'<svg class="ch" viewBox="0 0 {w} {h}" width="100%" role="img" aria-label="{E(label)}">']
+    out += _frame(w, h, pad, ymax, unit)
+    for rv, col, txt in refs:
+        y = Y(rv)
+        out.append(f'<line x1="{l}" x2="{w - r}" y1="{y:.1f}" y2="{y:.1f}" stroke="{col}" stroke-width="1" stroke-dasharray="3 3"/>'
+                   f'<text x="{w - r - 2}" y="{y - 3:.1f}" text-anchor="end" font-size="9.5" fill="{col}">{E(txt)}</text>')
+    if band:
+        top = [(X(i), Y(hi)) for i, (lo, hi) in enumerate(band) if lo is not None]
+        bot = [(X(i), Y(lo)) for i, (lo, hi) in enumerate(band) if lo is not None]
+        if len(top) > 1:
+            pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in top + bot[::-1])
+            out.append(f'<polygon points="{pts}" fill="{BLUE_BAND}" stroke="none"/>')
+    # line, broken at gaps
+    seg, segs = [], []
+    for i, v, _ in points:
+        if v is not None:
+            seg.append(f"{X(i):.1f},{Y(v):.1f}")
+        elif seg:
+            segs.append(seg)
+            seg = []
+    if seg:
+        segs.append(seg)
+    for s in segs:
+        if len(s) == 1:
+            x, y = s[0].split(",")
+            out.append(f'<circle cx="{x}" cy="{y}" r="2" fill="{BLUE}"/>')
+        else:
+            out.append(f'<polyline points="{" ".join(s)}" fill="none" stroke="{BLUE}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
+    # end point marker + direct value label
+    last = next(((i, v) for i, v, _ in reversed(points) if v is not None), None)
+    if last:
+        out.append(f'<circle cx="{X(last[0]):.1f}" cy="{Y(last[1]):.1f}" r="3.5" fill="{BLUE}" stroke="#161b22" stroke-width="2"/>')
+    for i in fails:
+        out.append(f'<rect x="{X(i) - 2:.1f}" y="{h - b - 6}" width="4" height="6" rx="1" fill="{CRIT}"/>')
+    if xlabels:
+        for i, txt in xlabels:
+            anchor = "start" if i == 0 else "end" if i == n - 1 else "middle"
+            out.append(f'<text x="{X(i):.1f}" y="{h - 3}" text-anchor="{anchor}" font-size="10" fill="{INK2}">{E(txt)}</text>')
+    # hover hit areas (full column height, wider than the mark)
+    cw = (w - l - r) / max(n - 1, 1)
+    for i, v, tip in points:
+        if tip:
+            out.append(f'<rect x="{X(i) - cw / 2:.1f}" y="{t}" width="{cw:.1f}" height="{h - t - b}" fill="transparent"><title>{E(tip)}</title></rect>')
+    out.append("</svg>")
+    return "".join(out)
+
+
+def bars(items, w=300, h=90, ymax=None, unit="", label="", xlabels=None, refs=(), color_fn=None, pad=(34, 6, 8, 16)):
+    """items: [(value or None, tooltip)] one bar per slot, rounded top, 2px gap between bars."""
+    items = [(it[0], it[1], it[2] if len(it) > 2 else None) for it in items]
+    vals = [v for v, _, _ in items if v is not None]
+    if len(vals) < 2:
+        return empty(w, h, "Collecting data")
+    l, r, t, b = pad
+    ymax = ymax or nice_max(max(vals) * 1.1)
+    n = len(items)
+    slot = (w - l - r) / n
+    bw = max(slot - 2, 1)
+    Y = lambda v: t + (h - t - b) * (1 - min(v, ymax) / ymax)
+    out = [f'<svg class="ch" viewBox="0 0 {w} {h}" width="100%" role="img" aria-label="{E(label)}">']
+    out += _frame(w, h, pad, ymax, unit)
+    for rv, col, _ in refs:
+        y = Y(rv)
+        out.append(f'<line x1="{l}" x2="{w - r}" y1="{y:.1f}" y2="{y:.1f}" stroke="{col}" stroke-width="1" stroke-dasharray="3 3"/>')
+    for i, (v, tip, own) in enumerate(items):
+        x = l + i * slot + 1
+        if v is not None and v > 0:
+            y = Y(v)
+            hh = h - b - y
+            rr = min(2, bw / 2, hh)
+            col = own or (color_fn(v) if color_fn else BLUE)
+            out.append(f'<path d="M{x:.1f},{h - b} V{y + rr:.1f} Q{x:.1f},{y:.1f} {x + rr:.1f},{y:.1f} H{x + bw - rr:.1f} '
+                       f'Q{x + bw:.1f},{y:.1f} {x + bw:.1f},{y + rr:.1f} V{h - b} Z" fill="{col}"/>')
+        if tip:
+            out.append(f'<rect x="{x - 1:.1f}" y="{t}" width="{slot:.1f}" height="{h - t - b}" fill="transparent"><title>{E(tip)}</title></rect>')
+    if xlabels:
+        for i, txt in xlabels:
+            cx = l + i * slot + slot / 2
+            anchor = "start" if i == 0 else "end" if i == n - 1 else "middle"
+            cx = l if i == 0 else (w - r if i == n - 1 else cx)
+            out.append(f'<text x="{cx:.1f}" y="{h - 3}" text-anchor="{anchor}" font-size="10" fill="{INK2}">{E(txt)}</text>')
+    out.append("</svg>")
+    return "".join(out)

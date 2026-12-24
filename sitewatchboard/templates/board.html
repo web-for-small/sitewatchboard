@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block title %}{{ {"ok": "✓", "warn": "⚠", "bad": "⛔"}[b.state] }} {{ board_name }}{% endblock %}
+{% block body %} data-refresh="60"{% endblock %}
+{% block state %}<span class="state {{ b.state }}"><span class="dot {{ b.state }}"></span>{{ b.summary }}</span>{% endblock %}
+{% block content %}
+{% if b.broken_channels %}<p class="flash bad">Alerts are not getting through: {{ b.broken_channels|join(", ") }}. <a href="{{ url_for('alerts') }}">See why</a></p>
+{% elif b.no_channels %}<p class="flash warn">Nobody gets alerts yet. <a href="{{ url_for('channel_new') }}">Choose how to be alerted</a></p>{% endif %}
+{% if b.empty %}
+<div class="hello"><h2>Add your first website</h2><p>Type its address and SiteWatchBoard starts checking it straight away.</p>
+<p><a class="btn primary" href="{{ url_for('monitor_new') }}">Add website</a></p>
+<p>Moving from another server? <a href="{{ url_for('settings') }}#data">Import your list</a>.</p></div>
+{% else %}
+<h2>Needs attention{% if b.attention %}<span class="cnt">{{ b.attention|length }} item{{ "s" if b.attention|length != 1 }}, most urgent first</span>{% endif %}</h2>
+{% if b.attention %}<div class="att">{% for a in b.attention %}<a href="{{ a.href }}"><span><span class="tag {{ a.css }}">{{ a.kind }}</span></span><span class="who">{{ a.name }}</span><span class="what">{{ a.text }}</span><span class="due {{ a.due_css }}">{{ a.due }}</span></a>{% endfor %}</div>
+{% else %}<div class="allclear"><span class="dot ok"></span>Nothing needs attention.</div>{% endif %}
+<div class="tiles">{% for name, value, small, state in b.tiles %}<div class="tile"><div class="k"><span class="dot {{ state }}"></span>{{ name }}</div><div class="n">{{ value }}</div><div class="s">{{ small }}</div></div>{% endfor %}</div>
+{% for group in b.groups %}
+<h2>{{ group.name }}<span class="cnt">{{ group.note }}</span></h2>
+<div class="tbl">
+{% if group.sites %}
+<div class="grid head">{% for c in ("Site", "Last 30 days", "Response", "Speed", "WordPress", "Errors", "Security", "Mail", "Renewals", "Notes") %}<div>{{ c }}</div>{% endfor %}</div>
+{% for s in group.sites %}
+<details class="row {{ s.state }}" id="site-{{ s.id }}"><summary class="grid">
+<div class="c site"><span class="dot {{ s.state }}"></span><span class="nm"><b title="{{ s.name }}">{{ s.name }}</b><small>{{ ui.pill(*s.live) }}{% if s.current is not none and not s.paused %} · {{ "%.0f"|format(s.current) }} ms{% endif %}</small></span></div>
+<div class="c" data-l="Last 30 days">{{ s.strip }}<small>{{ "%.2f%%"|format(s.uptime) if s.uptime is not none else "no data yet" }}</small></div>
+<div class="c resp" data-l="Response">{{ s.spark }}<small>{{ "%.0f ms now"|format(s.current) if s.current is not none else "-" }}</small></div>
+{% for label, main, small, state, tip in s.cells %}<div class="c {{ state }}" data-l="{{ label }}"{% if tip %} title="{{ tip }}"{% endif %}><span class="v">{{ ui.pill(state, main) }}</span>{% if small %}<small>{{ small }}</small>{% endif %}</div>
+{% endfor %}
+<div class="c notes" data-l="Notes">{% for a in s.attention %}<div title="{{ a.text }}"><span class="tag {{ a.css }}">{{ a.kind }}</span>{{ a.text }}</div>{% else %}<span class="quiet">{{ "Paused" if s.paused else "All good" if s.rec else "Checking…" }}</span>{% endfor %}</div>
+</summary>
+<div class="rowbar">{{ ui.buttons(s.m, s.busy) }}<span class="links"><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">Open website ↗</a> · <a href="{{ url_for('monitor', monitor_id=s.id) }}">Full page</a></span></div>
+{{ ui.site_detail(s) }}
+</details>
+{% endfor %}
+{% else %}<div class="empty">No websites in this group yet.</div>{% endif %}
+</div>
+{% endfor %}
+<h2>Servers and jobs<span class="cnt"><a href="{{ url_for('monitor_new', kind='push') }}">Add backup or job</a> · <a href="{{ url_for('monitor_new', kind='port') }}">Add server port</a></span></h2>
+<div class="cards">
+{% for c in b.cards %}<div class="card" id="card-{{ c.id }}"><h3><span class="dot {{ c.state }}"></span><a href="{{ url_for('monitor', monitor_id=c.id) }}">{{ c.name }}</a></h3><div class="big">{{ c.word }}</div>{{ c.strip }}{{ ui.kv(c.rows) }}</div>{% endfor %}
+{% for c in b.accounts %}<div class="card" id="account-{{ c.id }}"><h3><span class="dot {{ c.state }}"></span><a href="{{ url_for('hosting') }}">{{ c.name }}</a></h3><div class="big">{{ c.word }}</div>{{ ui.kv(c.rows) }}</div>{% endfor %}
+<div class="card"><h3><span class="dot {{ b.me.state }}"></span>This monitor</h3><div class="big">{{ b.me.word }}</div>{{ ui.kv(b.me.rows) }}</div>
+</div>
+<h2>Outages<span class="cnt">last 14 days</span></h2>
+{{ ui.outage_table(b.outages) }}
+{% endif %}
+<footer>Updated {{ b.updated }}. Click a website for details. Hover a chart for exact values.<br>SiteWatchBoard {{ version }}</footer>
+{% endblock %}

@@ -1,0 +1,355 @@
+"""The daily health check of one website, and the rules that turn it into alarms and notices."""
+import datetime as dt
+import hashlib
+import hmac
+import json
+import re
+import shlex
+import socket
+import subprocess
+import time
+import urllib.parse
+
+import dns.exception
+import dns.resolver
+from publicsuffixlist import PublicSuffixList
+
+from . import net
+
+SPAM_WORDS = ("viagra", "casino", "cialis", "porn", "payday loan", "replica watches")
+PLUGIN_ROUTE = "/sitewatchboard/v1/health"
+_PSL_ALL, _PSL_ICANN = PublicSuffixList(), PublicSuffixList(only_icann=True)
+
+
+def get(data, *path):
+    for step in path:
+        if not isinstance(data, dict):
+            return None
+        data = data.get(step)
+    return data
+
+
+# ---------- outside checks ----------
+def registered_domain(host):
+    """example.co.uk for www.example.co.uk. None for IP addresses and shared hosts such as name.pages.dev."""
+    try:
+        net.ipaddress.ip_address(host)
+        return None
+    except ValueError:
+        pass
+    ours, shared = _PSL_ICANN.privatesuffix(host), _PSL_ALL.privatesuffix(host)
+    return ours if ours and ours == shared else None
+
+
+def homepage(url):
+    try:
+        r = net.fetch(url, timeout=30)
+    except net.NetError as e:
+        return {"error": str(e)[:200]}
+    h, low = r.headers, r.text().lower()
+    names = ("strict-transport-security", "x-content-type-options", "referrer-policy", "content-security-policy", "permissions-policy")
+    framed = "x-frame-options" in h or "frame-ancestors" in h.get("content-security-policy", "")
+    return {"status": r.status, "ttfb_ms": round(r.ttfb_ms), "total_ms": round(r.total_ms), "html_kb": round(len(r.body) / 1024),
+            "sec_headers": sum(n in h for n in names) + framed, "sec_headers_max": 6, "server": h.get("server", "")[:60],
+            "cache": (h.get("x-litespeed-cache") or h.get("cf-cache-status") or h.get("x-cache") or "")[:40],
+            "spam_words": sum(len(re.findall(rf"\b{re.escape(w)}", low)) for w in SPAM_WORDS)}
+
+
+def _lookup(name, kind):
+    try:
+        return [r.to_text().replace('" "', "").strip('"') for r in dns.resolver.resolve(name, kind, lifetime=10)]
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+        return []
+    except (dns.exception.DNSException, OSError):
+        return None         # could not be checked, which is not the same as missing
+
+
+def mail_records(domain):
+    mx, txt, dmarc = _lookup(domain, "MX"), _lookup(domain, "TXT"), _lookup(f"_dmarc.{domain}", "TXT")
+    if mx is None or txt is None or dmarc is None:
+        return {"error": "DNS did not answer"}
+    policy = None
+    for record in dmarc:
+        if record.lower().startswith("v=dmarc1"):
+            found = re.search(r";\s*p\s*=\s*(\w+)", record, re.I)
+            policy = found.group(1).lower() if found else "invalid"
+    return {"mx": any(r.split()[-1] != "." for r in mx if r.split()), "spf": any(r.lower().startswith("v=spf1") for r in txt), "dmarc": policy}
+
+
+def _rdap_days(domain):
+    r = net.fetch(f"https://rdap.org/domain/{domain}", headers={"Accept": "application/rdap+json"}, timeout=20)
+    if r.status != 200:
+        return None
+    for event in json.loads(r.body).get("events", []):
+        if event.get("eventAction") == "expiration":
+            when = dt.datetime.fromisoformat(event["eventDate"].replace("Z", "+00:00"))
+            when = when if when.tzinfo else when.replace(tzinfo=dt.timezone.utc)
+            return (when - dt.datetime.now(dt.timezone.utc)).days
+    return None
+
+
+def _whois(server, query):
+    with net.connect(server, 43, 10) as s:
+        s.settimeout(10)
+        s.sendall(query.encode() + b"\r\n")
+        out = b""
+        while len(out) < 100_000 and (part := s.recv(4096)):
+            out += part
+    return out.decode("utf-8", "replace")
+
+
+def whois_expiry(text):
+    for line in text.splitlines():
+        if re.search(r"(expiry|expiration|expires|renewal|paid-till|expire)", line, re.I) and ":" in line:
+            value = line.split(":", 1)[1].strip()
+            for size, pattern in ((10, "%Y-%m-%d"), (11, "%d-%b-%Y"), (10, "%d.%m.%Y"), (10, "%Y.%m.%d"), (10, "%Y/%m/%d")):
+                try:
+                    return dt.datetime.strptime(value[:size], pattern).date()
+                except ValueError:
+                    continue
+    return None
+
+
+def domain_days(domain):
+    """Days until the domain name expires. None when the registry does not publish it."""
+    try:
+        days = _rdap_days(domain)
+        if days is not None:
+            return days
+    except (net.NetError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    try:
+        refer = re.search(r"^refer:\s*(\S+)", _whois("whois.iana.org", domain.rsplit(".", 1)[-1]), re.M)
+        date = whois_expiry(_whois(net.clean_host(refer.group(1)), domain)) if refer else None
+        return (date - dt.date.today()).days if date else None
+    except (OSError, net.NetError):
+        return None
+
+
+def blacklist(host):
+    try:
+        ip = next(i[4][0] for i in socket.getaddrinfo(host, None, socket.AF_INET))
+    except (OSError, StopIteration):
+        return {}
+    if not net.is_public(ip):
+        return {"ip": ip}
+    name, listed = ".".join(reversed(ip.split("."))), []
+    for zone in ("zen.spamhaus.org", "b.barracudacentral.org"):
+        answers = _lookup(f"{name}.{zone}", "A") or []
+        # 127.255.255.x means "question refused", not "listed"
+        if any(a.startswith("127.0.0.") for a in answers):
+            listed.append(zone)
+    return {"ip": ip, "listed": listed}
+
+
+def page_speed(url, key, pause=20):
+    result = {}
+    for strategy in ("mobile", "desktop"):
+        query = urllib.parse.urlencode({"url": url, "strategy": strategy, "category": "performance", "key": key})
+        for attempt in range(3):
+            try:
+                r = net.fetch(f"https://www.googleapis.com/pagespeedonline/v5/runPagespeed?{query}", timeout=120, max_bytes=20_000_000)
+                data = json.loads(r.body)
+                if r.status != 200:
+                    raise net.NetError(str(get(data, "error", "message") or f"HTTP {r.status}")[:160])
+                audits = data["lighthouseResult"]["audits"]
+                value = lambda name: audits[name]["numericValue"]
+                result[strategy] = {"score": round(data["lighthouseResult"]["categories"]["performance"]["score"] * 100),
+                                    "lcp_ms": round(value("largest-contentful-paint")), "cls": round(value("cumulative-layout-shift"), 3),
+                                    "tbt_ms": round(value("total-blocking-time")), "page_kb": round(value("total-byte-weight") / 1024)}
+                break
+            except (net.NetError, ValueError, KeyError, TypeError) as e:
+                result[strategy] = {"error": str(e).replace(key, "***")[:160] if isinstance(e, net.NetError) else "Google sent an unexpected answer"}
+                if attempt < 2:
+                    time.sleep(pause)       # Google sometimes fails one run
+    return result
+
+
+# ---------- inside WordPress ----------
+def plugin_data(url, secret):
+    """Signed request to the SiteWatchBoard Connector plugin."""
+    base = url.split("?", 1)[0].rstrip("/")
+    last = "no answer"
+    for address in (f"{base}/wp-json{PLUGIN_ROUTE}", f"{base}/?rest_route={PLUGIN_ROUTE}"):   # second form: plain permalinks
+        stamp = str(int(time.time()))
+        signature = hmac.new(secret.encode(), f"{stamp}\nPOST\n{PLUGIN_ROUTE}".encode(), hashlib.sha256).hexdigest()
+        try:
+            r = net.fetch(address, "POST", {"X-SWB-Time": stamp, "X-SWB-Sig": signature, "Content-Length": "0"}, b"", timeout=90, redirects=0)
+            if r.status in (301, 302, 307, 308):
+                return {"plugin_error": f"The website redirects to {r.headers.get('location', '?')[:100]}. Use that address for this website."}
+            data = json.loads(r.body) if r.status == 200 else None
+            if isinstance(data, dict) and data.get("schema") == 1 and isinstance(data.get("wp"), dict):
+                return {k: data[k] for k in ("wp", "php_errors", "php_fatals", "php_error_groups") if k in data}
+            last = "not found or wrong secret" if r.status == 404 else "too many wrong attempts" if r.status == 429 else f"HTTP {r.status}"
+        except net.NetError as e:
+            last = str(e)
+        except ValueError:
+            last = "unexpected answer"
+    return {"plugin_error": f"WordPress plugin: {last}"}
+
+
+class SSH:
+    """Read-only access to a cPanel account with the key kept in the data folder."""
+
+    def __init__(self, folder):
+        self.key, self.known = f"{folder}/id_ed25519", f"{folder}/known_hosts"
+
+    def run(self, connection, command, timeout=300):
+        host = connection["target"].split("@", 1)[1]
+        net.resolve(host, connection["port"])
+        done = subprocess.run(
+            ["ssh", "-i", self.key, "-p", str(connection["port"]), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20",
+             "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self.known}", "--", connection["target"], command],
+            capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        if done.returncode == 255:
+            lines = [x for x in done.stderr.strip().splitlines() if x.strip()]
+            raise net.NetError("SSH: " + (lines[-1][:160] if lines else "connection failed"))
+        return done.stdout
+
+    def site(self, connection, docroot, logname, day):
+        command = " ".join([connection["php"], "~/" + shlex.quote(connection["script"]), shlex.quote(docroot), shlex.quote(logname or "-"),
+                            day.strftime("%d/%b/%Y"), day.strftime("%d-%b-%Y")])
+        try:
+            data = json.loads(self.run(connection, command))
+            if not isinstance(data, dict):
+                raise ValueError
+            return {k: data[k] for k in ("wp", "log", "php_errors", "php_fatals", "php_error_groups") if k in data} or {"ssh_error": "SSH: no WordPress in that folder"}
+        except (net.NetError, OSError) as e:
+            return {"ssh_error": net.describe(e)}
+        except subprocess.TimeoutExpired:
+            return {"ssh_error": "SSH: no answer in time"}
+        except ValueError:
+            return {"ssh_error": "SSH: the script did not send data. Check the script path, PHP path and folder."}
+
+    def account(self, connection):
+        """Disk use of the whole hosting account (cPanel)."""
+        try:
+            raw = self.run(connection, "uapi --output=json ResourceUsage get_usages; echo '@@SPLIT@@'; uapi --output=json Mysql list_databases", 90)
+            usage, databases = raw.split("@@SPLIT@@", 1)
+            data = {d["id"]: d for d in json.loads(usage)["result"]["data"]}
+            disk = data["disk_usage"]
+            # cPanel adds a cached database total that can be out of date, so the real sizes are used instead
+            cached = int(get(data, "cachedmysqldiskusage", "usage") or 0)
+            real = sum(int(d.get("disk_usage") or 0) for d in json.loads(databases)["result"]["data"] or [])
+            used, most = int(disk["usage"]) - cached + real, int(disk.get("maximum") or 0)
+            return {"disk_gb": round(used / 1e9, 2), "disk_pct": round(100 * used / most, 1) if most else None,
+                    "files": int(get(data, "filesusage", "usage") or 0), "db_mb": round(real / 1e6)}
+        except (net.NetError, OSError) as e:
+            return {"error": net.describe(e)}
+        except subprocess.TimeoutExpired:
+            return {"error": "SSH: no answer in time"}
+        except (ValueError, KeyError, TypeError):
+            return {"error": "The server did not send cPanel usage data"}
+
+
+# ---------- one full check ----------
+def collect(monitor, *, psi_key="", ssh=None, connection=None, yesterday=None):
+    url, host = monitor["url"], net.parse_url(monitor["url"])[1]
+    domain = registered_domain(host)
+    record = {"http": homepage(url), "domain": domain, "domain_days": domain_days(domain) if domain else None,
+              "tls_days": net.tls_days_left(host, net.parse_url(url)[2]) if url.startswith("https:") else None,
+              "mail": mail_records(domain) if domain and monitor["want_mail"] else {}, "blacklist": blacklist(host)}
+    if monitor["want_speed"] and psi_key:
+        record["psi"] = page_speed(url, psi_key)
+    if monitor["source"] == "plugin":
+        record.update(plugin_data(url, monitor["secret"]))
+    elif monitor["source"] == "ssh" and connection:
+        record.update(ssh.site(connection, monitor["docroot"], monitor["logname"], yesterday))
+    return record
+
+
+def _pending(record):
+    wp = record.get("wp") or {}
+    return {f"plugin:{x}" for x in wp.get("plugins_to_update") or []} | {f"theme:{x}" for x in wp.get("themes_to_update") or []}
+
+
+def add_waiting(record, older):
+    """How many days in a row each update has been waiting. `older`: earlier daily records, newest first."""
+    waiting = {item: 1 for item in _pending(record)}
+    alive, core = set(waiting), 1 if get(record, "wp", "core_updates") else 0
+    core_alive = bool(core)
+    for past in older:
+        if not past.get("wp"):
+            continue                # that day has no WordPress data, which does not break the row
+        alive &= _pending(past)
+        for item in alive:
+            waiting[item] += 1
+        core_alive = core_alive and bool(get(past, "wp", "core_updates"))
+        core += core_alive
+        if not alive and not core_alive:
+            break
+    record["updates_waiting"], record["core_waiting_days"] = waiting, core
+
+
+def problems(record, previous):
+    """Alarms as (code, text). The code stays the same while the text may change from day to day."""
+    out, add = [], lambda code, text: out.append((code, text))
+    wp, previous = record.get("wp") or {}, previous or {}
+    if error := get(record, "http", "error"):
+        add("unreachable", f"Not reachable: {error}")
+    now, before = get(record, "http", "spam_words"), get(previous, "http", "spam_words")
+    if now is not None and before is not None and now > before:
+        add("spam", f"Spam words on the homepage rose from {before} to {now}: possible hack")
+    if (days := record.get("tls_days")) is not None and days < 14:
+        add("tls", f"SSL certificate expires in {days} days")
+    if (days := record.get("domain_days")) is not None and days < 30:
+        add("domain", f"Domain name expires in {days} days")
+    if wp.get("core_checksums_ok") is False:
+        add("core-files", "WordPress core files were changed: check for a hack")
+    if (n := record.get("php_fatals") or 0) > 0:
+        add("fatal", f"{n} fatal PHP error{'s' if n != 1 else ''} yesterday")
+    if (n := get(record, "log", "http_5xx") or 0) >= 20:
+        add("5xx", f"{n} server errors (5xx) yesterday")
+    if wp.get("core_update_type") == "minor":
+        add("core-minor", f"WordPress security update {wp.get('core_update_version')} was not installed automatically")
+    if wp.get("core_update_type") == "major" and record.get("core_waiting_days", 0) >= 14:
+        add("core-major", f"WordPress update {wp.get('core_update_version')} waiting for {record['core_waiting_days']} days")
+    old = sorted(i.split(":", 1)[1] for i, days in (record.get("updates_waiting") or {}).items() if days >= 3)
+    if old:
+        add("updates", f"Updates waiting for 3 days or more: {', '.join(old)}")
+    if (pct := record.get("uptime_24h")) is not None and pct < 99:
+        add("uptime", f"Uptime was {pct}% in the last 24 hours")
+    if lists := get(record, "blacklist", "listed"):
+        add("blacklist", f"Server address is on a spam blacklist ({', '.join(lists)})")
+    now, before = get(record, "psi", "mobile", "score"), get(previous, "psi", "mobile", "score")
+    if now is not None and before is not None and before - now >= 15:
+        add("speed", f"Mobile speed score dropped from {before} to {now}")
+    return out
+
+
+def notices(record):
+    """Softer remarks as (kind, text, days until it becomes an alarm or None). Never sent as an alert."""
+    out, wp = [], record.get("wp") or {}
+    for key in ("plugin_error", "ssh_error"):
+        if record.get(key):
+            out.append(("Watch", record[key], None))
+    parts, left = [], []
+    if wp.get("core_updates"):
+        parts.append(f"WordPress {wp.get('core_update_version') or ''}".strip())
+        left.append(14 - record.get("core_waiting_days", 0) if wp.get("core_update_type") == "major" else 0)
+    for kind in ("plugin", "theme"):
+        if n := len(wp.get(f"{kind}s_to_update") or []):
+            parts.append(f"{n} {kind}{'s' if n != 1 else ''}")
+    if waiting := record.get("updates_waiting"):
+        left.append(3 - max(waiting.values()))
+    if parts:
+        out.append(("Update", ", ".join(parts), max(min(left, default=0), 0)))
+    watch = lambda text: out.append(("Watch", text, None))
+    if (d := record.get("tls_days")) is not None and 14 <= d < 21:
+        watch(f"SSL certificate expires in {d} days")
+    if (d := record.get("domain_days")) is not None and 30 <= d < 60:
+        watch(f"domain name expires in {d} days")
+    if (n := wp.get("cron_overdue") or 0) >= 5:
+        watch(f"{n} scheduled WordPress tasks overdue")
+    if (n := record.get("php_errors") or 0) >= 5:
+        watch(f"{n} PHP errors yesterday")
+    if (p := record.get("uptime_24h")) is not None and 99 <= p < 99.9:
+        watch(f"uptime {p}% in the last 24 hours")
+    logins, signups = get(record, "log", "auth", "login_posts") or 0, get(record, "log", "auth", "register_posts") or 0
+    if logins >= 50:
+        watch(f"{logins} login attempts yesterday")
+    if wp.get("registration_open") and signups >= 50:
+        watch(f"{signups} sign-up attempts yesterday")
+    if (n := wp.get("new_users") or 0) >= 5:
+        watch(f"{n} new users yesterday")
+    return out

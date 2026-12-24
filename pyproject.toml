@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sitewatchboard"
+description = "Website monitoring you host yourself: uptime, daily health checks, WordPress details and alerts on one dashboard"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dynamic = ["version"]
+dependencies = ["flask>=3.1,<4", "waitress>=3.0,<4", "dnspython>=2.7,<3", "publicsuffixlist>=1.0", "tzdata"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+sitewatchboard = "sitewatchboard.__main__:main"
+
+[tool.setuptools]
+packages = ["sitewatchboard"]
+
+[tool.setuptools.package-data]
+sitewatchboard = ["templates/*", "static/*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "sitewatchboard.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

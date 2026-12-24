@@ -1,0 +1,35 @@
+# SiteWatchBoard: docker compose up -d, then docker compose logs app for the setup code.
+# For HTTPS with your own domain name, put the four lines from the README into a file named .env first.
+services:
+  app:
+    image: ghcr.io/web-for-small/sitewatchboard:1
+    restart: unless-stopped
+    ports:
+      - "${SWB_BIND:-0.0.0.0}:${SWB_PORT:-8080}:8080"
+    volumes:
+      - data:/data
+    environment:
+      SWB_PROXY: ${SWB_PROXY:-0}
+      SWB_ALLOW_PRIVATE: ${SWB_ALLOW_PRIVATE:-0}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  https:
+    image: caddy:2
+    profiles: [https]
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${SWB_DOMAIN:-localhost} --to app:8080
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy:/data
+
+volumes:
+  data:
+  caddy:

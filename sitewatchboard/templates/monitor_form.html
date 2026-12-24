@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">{{ "Edit " ~ old.name if old else {"site": "Add website", "port": "Add server port", "push": "Add backup or job"}[kind] }}</h2>
+{% if not old %}<div class="tabs">{% for k, label in (("site", "Website"), ("push", "Backup or job"), ("port", "Server port")) %}<a href="{{ url_for('monitor_new', kind=k) }}"{{ ' class="on"'|safe if k == kind }}>{{ label }}</a>{% endfor %}</div>{% endif %}
+{% if failed %}<p class="flash bad">The check failed: {{ failed }}. Correct the address, or save it anyway.</p>{% endif %}
+<form method="post" class="form">{{ ui.csrf_field() }}
+{% if kind == "site" %}
+{{ ui.field("url", "Address", v.url, hint="For example https://example.com", required=true, extra='inputmode="url" autocapitalize="none" autocomplete="off" autofocus') }}
+{{ ui.field("name", "Name", v.name, hint="Leave empty to use the address. Start with ★ to keep it at the top.") }}
+<label class="field"><span>Group</span><select name="group_id"><option value="">Other websites</option>{% for g in groups %}<option value="{{ g.id }}"{{ " selected" if v.group_id|string == g.id|string }}>{{ g.name }}</option>{% endfor %}</select><small>Make groups under <a href="{{ url_for('settings') }}#groups">Settings</a>.</small></label>
+<fieldset><legend>WordPress details</legend>
+{% for key, label, hint in (("none", "Not needed", "Uptime, speed, SSL, domain and mail are checked for every website."), ("plugin", "With our plugin", "Versions, updates, PHP errors and changed files. Works on any host."), ("ssh", "With a hosting account (cPanel over SSH)", "The same, plus visits and login attempts from the server log.")) %}
+<label class="check"><input type="radio" name="source" value="{{ key }}"{{ " checked" if v.source == key }}> <span>{{ label }}<small>{{ hint }}</small></span></label>{% endfor %}
+<div class="part" data-show="source=plugin">
+<p>1. <a href="{{ url_for('download', name='sitewatchboard-connector.zip') }}">Download the plugin</a> and upload it in WordPress under Plugins &gt; Add Plugin.<br>2. Activate it, open Settings &gt; SiteWatchBoard and copy the secret.</p>
+{{ ui.field("secret", "Plugin secret", type="password", hint="Stored. Leave empty to keep it." if has_secret else "", extra='autocomplete="off"') }}</div>
+<div class="part" data-show="source=ssh">
+{% if connections %}<label class="field"><span>Hosting account</span><select name="connection_id">{% for c in connections %}<option value="{{ c.id }}"{{ " selected" if v.connection_id|string == c.id|string }}>{{ c.name }}</option>{% endfor %}</select></label>
+{% else %}<p>First <a href="{{ url_for('hosting_new') }}">add the hosting account</a>.</p>{% endif %}
+{{ ui.field("docroot", "Website folder", v.docroot, hint="Inside the home folder, for example public_html or example.com") }}
+{{ ui.field("logname", "Log name (optional)", v.logname, hint="The name in the access-logs folder, without -ssl_log. Usually the domain.") }}</div>
+</fieldset>
+<details class="more"{{ " open" if v.keyword or old }}><summary>More options</summary>
+{{ ui.field("keyword", "Text that must be on the page", v.keyword, hint="An alert comes when it is missing, for example after a hack or a database error.") }}
+<label class="field"><span>Check every</span><select name="interval_s">{% for k, label in INTERVALS.items() %}<option value="{{ k }}"{{ " selected" if v.interval_s|string == k|string }}>{{ label }}</option>{% endfor %}</select></label>
+{{ ui.check("want_speed", "Measure Google PageSpeed every day", v.want_speed in (1, "on"), "" if setting("psi_key") else "Needs a free key under Settings.") }}
+{{ ui.check("want_mail", "Check the mail records of the domain", v.want_mail in (1, "on")) }}
+</details>
+{% elif kind == "port" %}
+<p>Checks that a server answers on one port, for example SSH (22) or mail (993).</p>
+{{ ui.field("name", "Name", v.name, required=true, extra="autofocus") }}
+{{ ui.field("host", "Server", v.host, hint="Name or address, for example server.example.com", required=true, extra='autocapitalize="none"') }}
+{{ ui.field("port", "Port", v.port, "number", required=true, extra='min="1" max="65535"') }}
+<label class="field"><span>Check every</span><select name="interval_s">{% for k, label in INTERVALS.items() %}<option value="{{ k }}"{{ " selected" if v.interval_s|string == k|string }}>{{ label }}</option>{% endfor %}</select></label>
+{% else %}
+<p>Your backup or scheduled job calls a private address when it finishes. You get an alert when it reports a failure or stays silent.</p>
+{{ ui.field("name", "Name", v.name, required=true, hint="For example Nightly backup", extra="autofocus") }}
+<div class="pair">{{ ui.field("every", "Alert after silence of", v.every, "number", required=true, extra='min="1" max="10000"') }}
+<label class="field"><span>&nbsp;</span><select name="unit" aria-label="Time unit">{% for u in ("minutes", "hours", "days") %}<option{{ " selected" if v.unit == u }}>{{ u }}</option>{% endfor %}</select></label></div>
+<p class="quiet">Leave some room: 26 hours suits a job that runs every night.</p>
+{% endif %}
+<div class="actions"><button class="btn primary">{{ "Save" if old else "Add" }}</button>{% if failed %}<button class="btn" name="anyway" value="1">Save anyway</button>{% endif %}<a class="btn" href="{{ url_for('monitor', monitor_id=old.id) if old else url_for('index') }}">Cancel</a></div>
+</form>
+{% endblock %}

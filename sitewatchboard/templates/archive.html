@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">Archive</h2><p>These are not checked any more. Their history is kept.</p>
+{% for m in monitors %}<div class="box item"><h3><a href="{{ url_for('monitor', monitor_id=m.id) }}">{{ m.name }}</a></h3><p>{{ m.url or (m.host ~ ":" ~ m.port if m.host else "Backup or job") }}</p>
+<div class="actions">{{ ui.action(url_for("monitor_action", monitor_id=m.id, action="restore"), "Restore", "primary") }}
+<form method="post" action="{{ url_for('monitor_action', monitor_id=m.id, action='delete') }}" class="inline">{{ ui.csrf_field() }}<label class="check"><input type="checkbox" name="sure" required> <span>Delete the history too</span></label><button class="btn danger">Delete for good</button></form></div></div>
+{% else %}<p class="quiet">The archive is empty.</p>{% endfor %}
+{% endblock %}

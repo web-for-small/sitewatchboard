@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">Welcome to SiteWatchBoard</h2>
+<p>The setup code is in the log of the app. On the server, run <code>docker compose logs app</code>.</p>
+<form method="post" class="form">{{ ui.csrf_field() }}
+{{ ui.field("code", "Setup code", form.code, required=true, extra='autocomplete="off" autocapitalize="characters" autofocus') }}
+{{ ui.field("username", "User name", form.username, required=true, extra='autocomplete="username" autocapitalize="none"') }}
+{{ ui.field("password", "Password", type="password", hint="At least 10 characters", required=true, extra='minlength="10" autocomplete="new-password"') }}
+{{ ui.field("repeat", "Password again", type="password", required=true, extra='autocomplete="new-password"') }}
+{{ ui.field("board_name", "Dashboard name", form.board_name or "My websites", required=true) }}
+<label class="field"><span>Time zone</span><select name="timezone" data-guess-zone="{{ '' if form.timezone else '1' }}">{% for z in zones %}<option{{ " selected" if z == (form.timezone or "UTC") }}>{{ z }}</option>{% endfor %}</select></label>
+<div class="actions"><button class="btn primary">Create my login</button></div>
+</form>
+{% endblock %}

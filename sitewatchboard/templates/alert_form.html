@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">{{ "Edit " ~ old.name if old else "How do you want to be alerted?" }}</h2>
+{% if not kind %}
+<div class="choices">{% for k, label, hint in (("ntfy", "Phone (ntfy)", "Free app for iPhone and Android, no account needed. Easiest."), ("email", "Email", "Through your own mail server or mailbox."), ("webhook", "Webhook", "For other programs: sends JSON to an address.")) %}
+<a class="box" href="{{ url_for('channel_new', type=k) }}"><b>{{ label }}</b><small>{{ hint }}</small></a>{% endfor %}</div>
+{% if first %}<p><a href="{{ url_for('monitor_new') }}">Skip for now and add a website</a></p>{% endif %}
+{% else %}
+<form method="post" class="form">{{ ui.csrf_field() }}
+{{ ui.field("name", "Name", v.name, required=true) }}
+{% if kind == "ntfy" %}
+<p>Install the <b>ntfy</b> app, tap +, and subscribe to this topic. Anyone who knows the topic can read the alerts, so keep the random name.</p>
+{{ ui.field("topic", "Topic", v.topic, required=true, extra='autocapitalize="none"') }}
+{{ ui.field("server", "Server", v.server, hint="Change it only if you run your own ntfy server.") }}
+{{ ui.field("token", "Access token (optional)", type="password", hint="Stored. Leave empty to keep it." if "token" in kept else "", extra='autocomplete="off"') }}
+{% elif kind == "email" %}
+{{ ui.field("host", "Mail server (SMTP)", v.host, required=true, extra='autocapitalize="none"') }}
+<div class="pair">{{ ui.field("port", "Port", v.port, "number", required=true) }}<label class="field"><span>Security</span><select name="security">{% for k, label in (("starttls", "STARTTLS (usually port 587)"), ("ssl", "SSL (usually port 465)"), ("none", "None")) %}<option value="{{ k }}"{{ " selected" if v.security == k }}>{{ label }}</option>{% endfor %}</select></label></div>
+{{ ui.field("user", "User name", v.user, extra='autocomplete="off" autocapitalize="none"') }}
+{{ ui.field("password", "Password", type="password", hint="Stored. Leave empty to keep it." if "password" in kept else "Many providers need an app password here.", extra='autocomplete="new-password"') }}
+{{ ui.field("sender", "From address", v.sender, "email", required=true) }}
+{{ ui.field("to", "To address", v.to, "email", required=true) }}
+{% else %}
+{{ ui.field("url", "Address", v.url, required=true, extra='autocapitalize="none"') }}
+{{ ui.field("authorization", "Authorization header (optional)", type="password", hint="Stored. Leave empty to keep it." if "authorization" in kept else "For example Bearer abc123", extra='autocomplete="off"') }}
+{% endif %}
+<div class="actions"><button class="btn primary">Save</button><a class="btn" href="{{ url_for('alerts') }}">Cancel</a></div></form>
+{% endif %}
+{% endblock %}

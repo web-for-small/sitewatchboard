@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">{{ "Edit " ~ old.name if old else "Add hosting account" }}</h2>
+<div class="box"><h4>On the hosting account</h4><ol><li>In cPanel open SSH Access, import this public key and authorise it:<pre>{{ key }}</pre></li>
+<li><a href="{{ url_for('download', name='site-metrics.php') }}">Download site-metrics.php</a> and put it in a folder named <code>bin</code> in the home folder, not in the website folder.</li></ol></div>
+<form method="post" class="form">{{ ui.csrf_field() }}
+{{ ui.field("name", "Name", v.name, required=true) }}
+{{ ui.field("target", "SSH login", v.target, hint="For example user@server.example.com", required=true, extra='autocapitalize="none"') }}
+{{ ui.field("port", "SSH port", v.port, "number", required=true) }}
+{{ ui.field("php", "PHP path", v.php, hint="php works on most servers. CloudLinux example: /opt/alt/php83/usr/bin/php", required=true, extra='autocapitalize="none"') }}
+{{ ui.field("script", "Script path", v.script, hint="Inside the home folder", required=true, extra='autocapitalize="none"') }}
+<div class="actions"><button class="btn primary">Save</button><a class="btn" href="{{ url_for('hosting') }}">Cancel</a></div></form>
+{% endblock %}

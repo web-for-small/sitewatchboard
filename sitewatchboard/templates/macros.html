@@ -1,0 +1,54 @@
+{% macro csrf_field() %}<input type="hidden" name="csrf" value="{{ csrf() }}">{% endmacro %}
+
+{% macro action(url, label, cls="", fields={}) %}
+<form method="post" action="{{ url }}" class="inline">{{ csrf_field() }}{% for k, v in fields.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<button class="btn {{ cls }}">{{ label }}</button></form>
+{% endmacro %}
+
+{% macro field(name, label, value="", type="text", hint="", required=false, extra="") %}
+<label class="field"><span>{{ label }}</span>
+<input type="{{ type }}" name="{{ name }}" value="{{ value if value is not none else '' }}"{{ " required" if required }} {{ extra|safe }}>
+{% if hint %}<small>{{ hint }}</small>{% endif %}</label>
+{% endmacro %}
+
+{% macro check(name, label, on, hint="") %}
+<label class="check"><input type="checkbox" name="{{ name }}"{{ " checked" if on }}> <span>{{ label }}{% if hint %}<small>{{ hint }}</small>{% endif %}</span></label>
+{% endmacro %}
+
+{% macro pill(state, text) %}{% if state in ("warn", "bad") %}<span class="pill {{ state }}">{{ text }}</span>{% else %}{{ text }}{% endif %}{% endmacro %}
+
+{% macro kv(rows) %}<dl>{% for k, v in rows %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% endmacro %}
+
+{% macro buttons(m, busy=false) %}
+<div class="actions">
+{% if m.state == "active" %}
+{% if m.kind != "push" %}{{ action(url_for("monitor_action", monitor_id=m.id, action="check"), "Checking…" if busy else "Check now") }}{% endif %}
+<a class="btn" href="{{ url_for('monitor_edit', monitor_id=m.id) }}">Edit</a>
+{{ action(url_for("monitor_action", monitor_id=m.id, action="pause"), "Pause") }}
+{{ action(url_for("monitor_action", monitor_id=m.id, action="archive"), "Archive") }}
+{% elif m.state == "paused" %}
+{{ action(url_for("monitor_action", monitor_id=m.id, action="resume"), "Resume", "primary") }}
+<a class="btn" href="{{ url_for('monitor_edit', monitor_id=m.id) }}">Edit</a>
+{{ action(url_for("monitor_action", monitor_id=m.id, action="archive"), "Archive") }}
+{% else %}
+{{ action(url_for("monitor_action", monitor_id=m.id, action="restore"), "Restore", "primary") }}
+{% endif %}
+</div>
+{% endmacro %}
+
+{% macro site_detail(s) %}
+<div class="detail">
+{% if s.charts %}<div class="box wide charts">{% for title, svg, note in s.charts %}<figure><figcaption>{{ title }}</figcaption>{{ svg }}{% if note %}<small>{{ note }}</small>{% endif %}</figure>{% endfor %}</div>{% endif %}
+{% if s.alarms %}<div class="box bad"><h4>Alarms</h4><ul>{% for a in s.alarms %}<li>{{ a }}</li>{% endfor %}</ul></div>{% endif %}
+{% if s.notices %}<div class="box warn"><h4>Notices</h4><ul>{% for kind, text, left in s.notices %}<li>{{ text }}</li>{% endfor %}</ul></div>{% endif %}
+{% for title, rows in s.boxes %}<div class="box"><h4>{{ title }}</h4>{{ kv(rows) }}</div>{% endfor %}
+{% if not s.rec %}<p class="quiet">{{ "The first health check is running." if s.busy else "No health check yet." }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro outage_table(rows, name=true) %}
+{% if rows %}
+<div class="scroll"><table class="inc"><tr><th>Started</th>{% if name %}<th>What</th>{% endif %}<th>Lasted</th><th>Reason</th></tr>
+{% for o in rows %}<tr{{ ' class="bad"'|safe if o.open }}><td>{{ o.started }}</td>{% if name %}<td><a href="{{ url_for('monitor', monitor_id=o.id) }}">{{ o.name }}</a></td>{% endif %}<td>{{ o.lasted }}{{ ", still down" if o.open }}{{ ", then " ~ o.note if o.note }}</td><td class="msg">{{ o.reason }}</td></tr>{% endfor %}
+</table></div>
+{% else %}<p class="quiet">No outages.</p>{% endif %}
+{% endmacro %}
