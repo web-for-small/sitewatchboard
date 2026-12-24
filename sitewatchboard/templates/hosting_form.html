@@ -3,13 +3,23 @@
 {% block main %} class="narrow"{% endblock %}
 {% block content %}
 <h2 class="big">{{ "Edit " ~ old.name if old else "Add hosting account" }}</h2>
-<div class="box"><h4>On the hosting account</h4><ol><li>In cPanel open SSH Access, import this public key and authorise it:<pre>{{ key }}</pre></li>
-<li><a href="{{ url_for('download', name='site-metrics.php') }}">Download site-metrics.php</a> and put it in a folder named <code>bin</code> in the home folder, not in the website folder.</li></ol></div>
+{% if not old %}<p>Your hosting sends its figures once a day. SiteWatchBoard needs no login to it. You get a script for the hosting in the next step.</p>
+{% elif old.token %}<div class="box"><h4>On the hosting account</h4><ol><li><a href="{{ url_for('hosting_script', connection_id=old.id) }}">Download the script</a> for this account. It has a private address inside, so do not share it.</li>
+<li>Put it in a folder named <code>bin</code> in the home folder, not in a website folder.</li>
+<li>Add a cron job that runs once a day, early in the morning:<pre>17 5 * * * php ~/bin/sitewatchboard-report.php</pre></li></ol>
+<p>To see it at once, start the command in the Terminal of cPanel, or let the first cron job run in a few minutes. WordPress figures need WP-CLI on the hosting.</p>
+<p>{{ "Reports arrive. The websites are found by their address." if old.report else "Waiting for the first report." }}</p></div>
+{% else %}<div class="box"><h4>Read over SSH</h4><p>This is the older way. It is better to let the hosting send reports: then nobody can get into your hosting with a key from here.</p>{{ ui.action(url_for("hosting_action", connection_id=old.id, action="switch"), "Switch to reports", "primary") }}
+<details class="more"><summary>SSH key of this server</summary><pre>{{ key }}</pre></details></div>
+{% endif %}
 <form method="post" class="form">{{ ui.csrf_field() }}
-{{ ui.field("name", "Name", v.name, required=true) }}
+{{ ui.field("name", "Name", v.name, hint="" if old else "For example the name of the hosting company", required=true) }}
+{% if old and not old.token %}
 {{ ui.field("target", "SSH login", v.target, hint="For example user@server.example.com", required=true, extra='autocapitalize="none"') }}
 {{ ui.field("port", "SSH port", v.port, "number", required=true) }}
 {{ ui.field("php", "PHP path", v.php, hint="php works on most servers. CloudLinux example: /opt/alt/php83/usr/bin/php", required=true, extra='autocapitalize="none"') }}
 {{ ui.field("script", "Script path", v.script, hint="Inside the home folder", required=true, extra='autocapitalize="none"') }}
-<div class="actions"><button class="btn primary">Save</button><a class="btn" href="{{ url_for('hosting') }}">Cancel</a></div></form>
+{% endif %}
+<div class="actions"><button class="btn primary">{{ "Save" if old else "Next" }}</button><a class="btn" href="{{ url_for('hosting') }}">{{ "Back" if old else "Cancel" }}</a></div></form>
+{% if old and old.token %}<div class="box"><h4>New private address</h4><p>Use this when somebody else got the script. The script on the hosting stops working, and you download a new one.</p>{{ ui.action(url_for("hosting_action", connection_id=old.id, action="renew"), "Make a new address") }}</div>{% endif %}
 {% endblock %}

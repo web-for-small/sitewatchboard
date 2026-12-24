@@ -65,7 +65,7 @@ def test_every_other_page_is_closed_for_limited_people(app, person, world):
     csrf = b.token("/account")
     closed = 0
     for rule in app.url_map.iter_rules():
-        if rule.endpoint in accounts.LIMITED | {"static", "push", "healthz"}:
+        if rule.endpoint in accounts.LIMITED | {"static", "push", "healthz", "hosting_report"}:
             continue
         path = rule.rule
         for part, value in (("<int:monitor_id>", "1"), ("<int:channel_id>", "1"), ("<int:connection_id>", "1"), ("<int:user_id>", "1"), ("<action>", "delete"), ("<name>", "site-metrics.php"), ("<code>", "tls")):

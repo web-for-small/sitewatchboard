@@ -3,6 +3,8 @@ import hashlib
 import hmac
 import json
 import os
+import re
+import shutil
 import stat
 import subprocess
 import time
@@ -84,6 +86,17 @@ def test_plugin_signature(site):
     assert health.plugin_data(site.url, secret) == {"wp": {"version": "7.0"}, "php_errors": 0}
     site.status = 404
     assert "wrong secret" in health.plugin_data(site.url, "x" * 40)["plugin_error"]
+
+
+def test_a_big_website_is_asked_again(site, monkeypatch):
+    asked = []
+    monkeypatch.setattr(health.time, "sleep", lambda s: s and asked.append(s))
+    answers = [{"unfinished": True, "wp": {"version": "7.2"}}, {"unfinished": True, "wp": {"version": "7.2"}}, {"wp": {"version": "7.2", "uploads_php": 0}}]
+    site.routes["/wp-json/sitewatchboard/v1/health"] = lambda h, b: (200, {}, json.dumps({"schema": 1, **answers[min(len(asked), len(answers) - 1)]}).encode())
+    assert health.plugin_data(site.url, "s" * 40) == {"wp": {"version": "7.2", "uploads_php": 0}} and len(asked) == 2
+    answers[2:] = [answers[0]]          # never ready: take what is there
+    asked.clear()
+    assert health.plugin_data(site.url, "s" * 40) == {"wp": {"version": "7.2"}} and len(asked) == 3
 
 
 def test_plugin_with_plain_permalinks(site):
@@ -171,10 +184,27 @@ def test_collect_puts_it_together(site, monkeypatch):
     assert "psi" not in health.collect(m)
 
 
+# ---------- our WordPress plugin ----------
+PLUGIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "connectors", "sitewatchboard-connector", "sitewatchboard-connector.php")
+
+
+def test_the_plugin_version_is_the_same_everywhere():
+    with open(PLUGIN) as f:
+        text = f.read()
+    assert re.findall(r"Version: +(\S+)|const VERSION = '(.+)'", text) == [(health.CONNECTOR, ""), ("", health.CONNECTOR)]
+
+
+@pytest.mark.skipif(not shutil.which("php"), reason="needs PHP")
+def test_the_plugin():
+    r = subprocess.run(["php", os.path.join(os.path.dirname(__file__), "connector.php")], capture_output=True, text=True)
+    assert r.returncode == 0 and "checks passed" in r.stdout, r.stdout + r.stderr
+
+
 # ---------- a hacked website that answers nonsense ----------
 GOOD = {"schema": 1, "wp": {"version": "7.0", "php": "8.4.1", "core_updates": 1, "core_update_type": "minor", "core_update_version": "7.0.1", "plugin_updates": 1, "theme_updates": 1, "plugins_to_update": ["seo"],
                             "themes_to_update": [2024], "plugins_active": 5, "admins": 1, "db_mb": 5.5, "autoload_kb": 100, "core_modified": 0, "core_missing": 0, "core_checksums_ok": True,
-                            "cron_overdue": 0, "registration_open": False, "new_users": 0},
+                            "cron_overdue": 0, "registration_open": False, "new_users": 0, "logins_failed": 3, "logins_ok": 1, "mails_failed": 0, "uploads_php": 1, "folder_mb": 210.5, "plugins_verified": 4,
+                            "search_hidden": False, "errors_shown": True, "plugins_changed": ["seo"], "plugins_closed": [], "plugins_old": ["old"], "suspicious_files": ["uploads/x.php"]}, "plugin": "1.1.0",
         "php_errors": 2, "php_fatals": 1, "php_error_groups": [{"msg": "Oops", "n": 1, "first": "01:01:01", "last": "01:01:01", "fatal": True, "times": ["01:01:01"], "requests": [], "events": 1}]}
 JUNK = ["x", "", -1, float("inf"), float("nan"), 10 ** 400, [], {}, [[1]], {"a": 1}, True, [None], [{"msg": None}], ["x" * 5000] * 700, "\ud800", ["\ud800"], [{"msg": "\ud800", "n": 1}], 0.5]
 

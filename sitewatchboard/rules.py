@@ -47,6 +47,17 @@ def drop(*steps):
     return read
 
 
+def logins(now, before):
+    """From the server log, or counted by our plugin."""
+    seen, counted = get(now, "log", "auth", "login_posts"), [get(now, "wp", k) for k in ("logins_failed", "logins_ok")]
+    return seen if seen is not None else None if None in counted else sum(counted)
+
+
+def logins_ok(now, before):
+    seen = get(now, "log", "auth", "login_ok")
+    return seen if seen is not None else get(now, "wp", "logins_ok")
+
+
 METRICS = {
     "uptime_24h": Metric("Uptime, last 24 hours", "%", path("uptime_24h"), "Availability"),
     "outages_7d": Metric("Outages in 7 days", "", path("outages_7d"), "Availability"),
@@ -62,10 +73,12 @@ METRICS = {
     "page_kb": Metric("Size of the homepage", "KB", path("psi", "mobile", "page_kb"), "Speed"),
     "ttfb": Metric("First byte of the homepage", "ms", path("http", "ttfb_ms"), "Speed"),
     "headers": Metric("Security headers, out of 6", "", path("http", "sec_headers"), "Security"),
-    "logins": Metric("Login attempts yesterday", "", path("log", "auth", "login_posts"), "Security", True),
+    "logins": Metric("Login attempts yesterday", "", logins, "Security", True),
+    "logins_ok": Metric("Successful logins yesterday", "", logins_ok, "Security", True),
     "signups": Metric("Sign-up attempts yesterday", "", path("log", "auth", "register_posts"), "Security", True),
     "new_users": Metric("New users yesterday", "", path("wp", "new_users"), "Security", True),
     "admins": Metric("Administrators", "", path("wp", "admins"), "Security", True),
+    "uploads_php": Metric("PHP files between the uploads", "", path("wp", "uploads_php"), "Security", True),
     "update_days": Metric("Plugin or theme update waiting", "days", update_days, "WordPress", True),
     "core_days": Metric("Big WordPress update waiting", "days", core_days, "WordPress", True),
     "php": Metric("PHP version", "", version, "WordPress", True),
@@ -73,6 +86,8 @@ METRICS = {
     "cron": Metric("Overdue WordPress tasks", "", path("wp", "cron_overdue"), "WordPress", True),
     "db_mb": Metric("Database size", "MB", path("wp", "db_mb"), "WordPress", True),
     "autoload_kb": Metric("Autoloaded options", "KB", path("wp", "autoload_kb"), "WordPress", True),
+    "folder_mb": Metric("Size of the website folder", "MB", path("wp", "folder_mb"), "WordPress", True),
+    "mails_failed": Metric("Emails not sent yesterday", "", path("wp", "mails_failed"), "Errors and traffic", True),
     "php_fatals": Metric("Fatal PHP errors yesterday", "", path("php_fatals"), "Errors and traffic", True),
     "php_errors": Metric("PHP errors yesterday", "", path("php_errors"), "Errors and traffic", True),
     "http_5xx": Metric("Server errors (5xx) yesterday", "", path("log", "http_5xx"), "Errors and traffic", True),
@@ -123,6 +138,11 @@ def mail_gap(key, text):
     return lambda now, before: text if get(now, "mail", "mx") and key in now["mail"] and not now["mail"][key] else None
 
 
+def named(text, *steps):
+    """An alert that names what it found."""
+    return lambda now, before: (found := get(now, *steps)) and text.format(", ".join(found[:5]) + (f" and {len(found) - 5} more" if len(found) > 5 else ""))
+
+
 SSL, DOMAIN = "SSL certificate expires in {n} days", "Domain name expires in {n} days"
 ALERTS = [
     Alert("down", "Website is down", "critical", "Availability"),
@@ -142,6 +162,10 @@ ALERTS = [
     Alert("spam", "Spam words appeared on the homepage", "critical", "Security", event=spam, once=True),
     Alert("core-files", "WordPress core files were changed", "critical", "Security", inside=True,
           event=lambda now, before: "WordPress core files were changed: check for a hack" if get(now, "wp", "core_checksums_ok") is False else None),
+    Alert("plugin-files", "Plugin files were changed", "critical", "Security", event=named("Plugin files were changed: {}. Check for a hack", "wp", "plugins_changed"), inside=True),
+    Alert("uploads-php", "PHP files between the uploads", "warning", "Security", "uploads_php", "above", 1, many("PHP file between the uploads: check for a hack", "PHP files between the uploads: check for a hack")),
+    Alert("plugin-closed", "Plugin was removed from wordpress.org", "warning", "Security", event=named("Removed from wordpress.org, look for a replacement: {}", "wp", "plugins_closed"), inside=True),
+    Alert("plugin-old", "Abandoned plugin", "info", "Security", event=named("No new version for 2 years: {}", "wp", "plugins_old"), inside=True),
     Alert("blacklist", "Server is on a spam blacklist", "warning", "Security",
           event=lambda now, before: (lists := get(now, "blacklist", "listed")) and f"Server address is on a spam blacklist ({', '.join(lists)})"),
     Alert("logins", "Many login attempts", "info", "Security", "logins", "above", 50, "{n} login attempts yesterday"),
@@ -157,6 +181,8 @@ ALERTS = [
     Alert("core-new", "Big WordPress update available", "info", "WordPress", "core_days", "above", 1, core_waiting),
     Alert("updates", "Plugin or theme updates waiting long", "warning", "WordPress", "update_days", "above", 3, waiting),
     Alert("updates-new", "Plugin or theme updates available", "info", "WordPress", "update_days", "above", 1, waiting),
+    Alert("hidden", "Hidden from search engines", "warning", "WordPress", inside=True,
+          event=lambda now, before: "WordPress asks Google and other search engines not to show this website" if get(now, "wp", "search_hidden") else None),
     Alert("php-old", "Old PHP version", "info", "WordPress", "php", "below", 8.2, "PHP {n} is old and gets no security updates"),
     Alert("cron", "WordPress tasks are stuck", "info", "WordPress", "cron", "above", 5, "{n} scheduled WordPress tasks overdue"),
     Alert("autoload", "Too many autoloaded options", "info", "WordPress", "autoload_kb", "above", 1000, "{n} KB of options are loaded on every page"),
@@ -167,9 +193,12 @@ ALERTS = [
     Alert("ttfb", "Slow first byte", "info", "Speed", "ttfb", "above", 2000, "The homepage needed {n} ms for its first byte"),
     Alert("heavy", "Very big homepage", "info", "Speed", "page_kb", "above", 5000, "The homepage loads {n} KB"),
     Alert("fatal", "Fatal PHP errors", "warning", "Errors and traffic", "php_fatals", "above", 1, many("fatal PHP error yesterday", "fatal PHP errors yesterday")),
+    Alert("mails", "Emails could not be sent", "warning", "Errors and traffic", "mails_failed", "above", 1, many("email could not be sent yesterday", "emails could not be sent yesterday")),
+    Alert("errors-shown", "Visitors can see PHP errors", "info", "Errors and traffic", inside=True,
+          event=lambda now, before: "PHP errors are shown to visitors instead of only going to the log" if get(now, "wp", "errors_shown") else None),
     Alert("5xx", "Many server errors", "warning", "Errors and traffic", "http_5xx", "above", 20, "{n} server errors (5xx) yesterday"),
     Alert("php", "PHP errors", "info", "Errors and traffic", "php_errors", "above", 5, "{n} PHP errors yesterday"),
-    Alert("account", "Hosting account cannot be read", "warning", "Hosting accounts", event=lambda now, before: now.get("error"), where="account"),
+    Alert("account", "No figures from the hosting account", "warning", "Hosting accounts", event=lambda now, before: now.get("error"), where="account"),
     Alert("disk-full", "Hosting account almost full", "critical", "Hosting accounts", "disk_pct", "above", 95, "Hosting account is {n}% full", where="account"),
     Alert("disk", "Hosting account filling up", "warning", "Hosting accounts", "disk_pct", "above", 85, "Hosting account is {n}% full", where="account"),
 ]

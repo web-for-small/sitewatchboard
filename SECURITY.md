@@ -22,6 +22,7 @@ Only the newest version gets fixes.
 ## What to keep in mind
 
 - Use HTTPS when the dashboard can be reached from the internet.
-- The `data` volume holds plugin secrets, the keys of the two-step login, alert passwords and the SSH key in readable form. Protect it and its backups.
+- The `data` volume holds plugin secrets, the keys of the two-step login, alert passwords and the private addresses for reports in readable form. Protect it and its backups.
 - A plugin secret only allows reading health information of one website.
-- The SSH key opens a normal shell on the hosting account, unless you limit it there. The plugin needs no such access.
+- The private address of a hosting account only allows sending a report. Nobody can get into the hosting with it. If somebody else saw it, make a new one under *Hosting*.
+- Accounts that are still read over SSH (from versions before 1.9.0): that key opens a normal shell on the hosting, unless you limit it there. Better choose *Switch to reports* under *Hosting*, then delete the key in cPanel.

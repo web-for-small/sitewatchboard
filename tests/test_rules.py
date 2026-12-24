@@ -42,6 +42,9 @@ def test_a_healthy_website_has_no_alerts():
     ({"wp": {"php": "8.1.30", "cron_overdue": 5, "new_users": 5, "autoload_kb": 1000}}, {"php-old": "info", "cron": "info", "new-users": "info", "autoload": "info"}),
     ({"php_fatals": 1, "php_errors": 5, "log": {"http_5xx": 20}}, {"fatal": "warning", "5xx": "warning", "php": "info"}),
     ({"log": {"auth": {"login_posts": 50, "register_posts": 50}}}, {"logins": "info"}), ({"wp": {"registration_open": True}, "log": {"auth": {"register_posts": 50}}}, {"signups": "info"}),
+    ({"wp": {"logins_failed": 45, "logins_ok": 5}}, {"logins": "info"}), ({"wp": {"logins_failed": 50}}, {}), ({"wp": {"mails_failed": 1, "errors_shown": True}}, {"mails": "warning", "errors-shown": "info"}),
+    ({"wp": {"plugins_changed": ["a"], "uploads_php": 1}}, {"plugin-files": "critical", "uploads-php": "warning"}), ({"wp": {"plugins_changed": [], "plugins_closed": [], "plugins_old": [], "uploads_php": 0, "mails_failed": 0, "search_hidden": False, "errors_shown": False}}, {}),
+    ({"wp": {"plugins_closed": ["a"], "plugins_old": ["b"], "search_hidden": True}}, {"plugin-closed": "warning", "plugin-old": "info", "hidden": "warning"}),
     ({"psi": {"mobile": {"score": 49, "page_kb": 5000}}}, {"speed-low": "info", "heavy": "info"}), ({"plugin_error": "x"}, {"no-data": "info"}), ({"ssh_error": "x"}, {"no-data": "info"})])
 def test_every_built_in_alert(record, expected):
     assert found(record) == expected
@@ -60,6 +63,7 @@ def test_hosting_accounts():
 def test_messages():
     text = lambda record, before=None: [p[1] for p in rules.evaluate([rules.Rule(a) for a in rules.ALERTS], SITE, record, before)]
     assert text({"php_fatals": 1}) == ["1 fatal PHP error yesterday"] and text({"php_fatals": 2}) == ["2 fatal PHP errors yesterday"]
+    assert text({"wp": {"plugins_closed": list("abcdefg")}}) == ["Removed from wordpress.org, look for a replacement: a, b, c, d, e and 2 more"]
     today = {"wp": {"plugins_to_update": ["old", "new"]}}
     health.add_waiting(today, [today] * 3)
     today["updates_waiting"]["plugin:new"] = 1

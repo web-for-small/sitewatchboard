@@ -109,11 +109,13 @@ def monitor(db, data, kind, old=None):
             raise FormError("Paste the secret from the WordPress plugin (Settings > SiteWatchBoard). It has at least 32 characters.")
         if out["source"] == "ssh":
             wanted = whole(data.get("connection_id"))
-            if not db.one("SELECT 1 FROM connections WHERE id=?", (wanted,)):
+            account = db.one("SELECT * FROM connections WHERE id=?", (wanted,))
+            if not account:
                 raise FormError("Choose the hosting account for this website, or add one under Hosting first.")
             out["connection_id"] = wanted
-            out["docroot"] = folder(text(data, "docroot", "Website folder"), "Website folder")
-            out["logname"] = folder(text(data, "logname", "Log name", required=False), "Log name")
+            if not account["token"]:       # a report finds the website by its address
+                out["docroot"] = folder(text(data, "docroot", "Website folder"), "Website folder")
+                out["logname"] = folder(text(data, "logname", "Log name", required=False), "Log name")
         if out["source"] != "plugin":
             out["secret"] = ""
     elif kind == "port":
@@ -150,7 +152,14 @@ def save_monitor(db, values, old=None):
 
 
 def connection(db, data, old=None):
-    out = {"name": text(data, "name", "Name", 80), "target": text(data, "target", "SSH login", 200), "port": number(data, "port", "SSH port", 1, 65535),
+    """A hosting account that sends reports. Accounts that are read over SSH still work, but only come from older versions."""
+    name = text(data, "name", "Name", 80)
+    if db.one("SELECT 1 FROM connections WHERE name=? AND id != ?", (name, old["id"] if old else 0)):
+        raise FormError("There is already a hosting account with this name.")
+    if old["token"] if old else not data.get("target"):
+        token = str(data.get("token") or "")
+        return {"name": name} if old else {"name": name, "target": "", "token": token if re.fullmatch(r"[A-Za-z0-9_-]{24,100}", token) else secrets.token_urlsafe(24)}
+    out = {"name": name, "target": text(data, "target", "SSH login", 200), "port": number(data, "port", "SSH port", 1, 65535),
            "php": text(data, "php", "PHP path"), "script": folder(text(data, "script", "Script path"), "Script path")}
     user, _, host = out["target"].partition("@")
     if not re.match(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$", user) or not host:
@@ -161,8 +170,6 @@ def connection(db, data, old=None):
         raise FormError(str(e)) from None
     if not re.match(r"^/?[A-Za-z0-9][A-Za-z0-9._/-]*$", out["php"]):
         raise FormError("PHP path contains characters that are not allowed.")
-    if db.one("SELECT 1 FROM connections WHERE name=? AND id != ?", (out["name"], old["id"] if old else 0)):
-        raise FormError("There is already a hosting account with this name.")
     return out
 
 
@@ -260,7 +267,7 @@ def export(db, with_secrets):
             item["token"] = m["token"]
         items.append(item)
     return {"sitewatchboard_export": 1, "secrets": bool(with_secrets), "groups": [r["name"] for r in db.all("SELECT name FROM groups ORDER BY position, id")],
-            "connections": [{k: c[k] for k in ("name", "target", "port", "php", "script")} for c in db.all("SELECT * FROM connections ORDER BY id")], "monitors": items}
+            "connections": [{k: c[k] for k in (("name", "token") if with_secrets else ("name",)) if c["token"]} or {k: c[k] for k in ("name", "target", "port", "php", "script")} for c in db.all("SELECT * FROM connections ORDER BY id")], "monitors": items}
 
 
 def restore(db, data):
@@ -276,8 +283,11 @@ def restore(db, data):
                 raise FormError("A hosting account in the file is damaged.")
             if not db.one("SELECT 1 FROM connections WHERE name=?", (str(c.get("name")),)):
                 values = connection(db, c)
-                con.execute(f"INSERT INTO connections ({', '.join(values)}) VALUES (?, ?, ?, ?, ?)", tuple(values.values()))
-                notes.append(f"{values['name']}: add this server's SSH key to the hosting account.")
+                con.execute(f"INSERT INTO connections ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})", tuple(values.values()))
+                if values["target"]:
+                    notes.append(f"{values['name']}: add this server's SSH key to the hosting account.")
+                elif values["token"] != c.get("token"):
+                    notes.append(f"{values['name']}: download the script under Hosting and put it on the hosting account again.")
         for item in data["monitors"]:
             if not isinstance(item, dict) or item.get("kind") not in ("site", "port", "push"):
                 raise FormError("An entry in the file is damaged.")

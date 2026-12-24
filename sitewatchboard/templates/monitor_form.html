@@ -18,7 +18,7 @@
 {{ ui.field("name", "Name", v.name, hint="Leave empty to use the address. Start with ★ to keep it at the top.") }}
 <label class="field"><span>Group</span><select name="group_id"><option value="">Other websites</option>{% for g in groups %}<option value="{{ g.id }}"{{ " selected" if v.group_id|string == g.id|string }}>{{ g.name }}</option>{% endfor %}</select><small>Make groups under <a href="{{ url_for('settings') }}#groups">Settings</a>.</small></label>
 <fieldset><legend>WordPress details</legend>
-{% for key, label, hint in (("none", "Not needed", "Uptime, speed, SSL, domain and mail are checked for every website."), ("plugin", "With our plugin", "Versions, updates, PHP errors and changed files. Works on any host."), ("ssh", "With a hosting account (cPanel over SSH)", "The same, plus visits and login attempts from the server log.")) %}
+{% for key, label, hint in (("none", "Not needed", "Uptime, speed, SSL, domain and mail are checked for every website."), ("plugin", "With our plugin", "Versions, updates, PHP errors, logins, failed emails, abandoned plugins and changed files. Works on any host."), ("ssh", "With reports from the hosting account", "Versions, updates, PHP errors, changed core files, visits, server errors and login attempts. No plugin needed.")) %}
 <label class="check"><input type="radio" name="source" value="{{ key }}"{{ " checked" if v.source == key }}> <span>{{ label }}<small>{{ hint }}</small></span></label>{% endfor %}
 <div class="part" data-show="source=plugin">
 <p>1. <a href="{{ url_for('download', name='sitewatchboard-connector.zip') }}">Download the plugin</a> and upload it in WordPress under Plugins &gt; Add Plugin.<br>2. Activate it, open Settings &gt; SiteWatchBoard and copy the secret.</p>
@@ -26,8 +26,9 @@
 <div class="part" data-show="source=ssh">
 {% if connections %}<label class="field"><span>Hosting account</span><select name="connection_id">{% for c in connections %}<option value="{{ c.id }}"{{ " selected" if v.connection_id|string == c.id|string }}>{{ c.name }}</option>{% endfor %}</select></label>
 {% else %}<p>First <a href="{{ url_for('hosting_new') }}">add the hosting account</a>.</p>{% endif %}
+{% if connections|rejectattr("token")|list %}<p class="quiet">The next two fields are only needed for an account that is read over SSH.</p>
 {{ ui.field("docroot", "Website folder", v.docroot, hint="Inside the home folder, for example public_html or example.com") }}
-{{ ui.field("logname", "Log name (optional)", v.logname, hint="The name in the access-logs folder, without -ssl_log. Usually the domain.") }}</div>
+{{ ui.field("logname", "Log name (optional)", v.logname, hint="The name in the access-logs folder, without -ssl_log. Usually the domain.") }}{% endif %}</div>
 </fieldset>
 <details class="more"{{ " open" if v.keyword or old }}><summary>More options</summary>
 {{ ui.field("keyword", "Text that must be on the page", v.keyword, hint="An alert comes when it is missing, for example after a hack or a database error.") }}

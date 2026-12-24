@@ -3,13 +3,14 @@ import datetime as dt
 import html
 import json
 import os
+import re
 import time
 
 from markupsafe import Markup
 
 from . import acks, charts, rules
 from .engine import disk_state, duration
-from .health import get, skipped, strip, updates_text
+from .health import CONNECTOR, get, skipped, strip, updates_text
 
 E = html.escape
 CSS = {"critical": "bad", "warning": "warn", "info": "info"}
@@ -161,17 +162,17 @@ class Board:
             out.append(("WordPress", wp.get("version") or "?", update or "up to date", self.colour(alerts, "WordPress"), update))
         fatal, errors, server = rec.get("php_fatals") or 0, rec.get("php_errors") or 0, get(rec, "log", "http_5xx") or 0
         if "php_errors" not in rec and not rec.get("log"):
-            out.append(("Errors", "-", "", "na", "Needs the WordPress connection"))
+            out.append(("Errors", "-", "", "na", "PHP writes no error log we can read" if wp else "Needs the WordPress connection"))
         else:
             text = " · ".join(t for n, t in ((fatal, f"fatal {fatal}"), (errors > fatal, f"PHP {errors}"), (server, f"5xx {server}")) if n) or "none"
             out.append(("Errors", text, "yesterday", self.colour(alerts, "Errors and traffic"), ""))
         headers, listed, core = get(rec, "http", "sec_headers"), get(rec, "blacklist", "listed"), wp.get("core_checksums_ok")
-        logins, codes = get(rec, "log", "auth", "login_posts") or 0, {a["code"][6:] for a in alerts}
+        logins, codes = rules.logins(rec, None) or 0, {a["code"][6:] for a in alerts}
         if headers is None and get(rec, "http", "error"):
             out.append(("Security", "-", "", "na", ""))
         else:
             level = self.colour(alerts, "Security", but=("spf", "dmarc"))
-            main = "files changed" if core is False else "blacklisted" if listed else "spam words" if "spam" in codes else f"{logins} logins" if "logins" in codes else "few headers" if headers is not None and headers < 3 else "OK"
+            main = "files changed" if core is False or wp.get("plugins_changed") else "PHP in uploads" if "uploads-php" in codes else "blacklisted" if listed else "spam words" if "spam" in codes else f"{logins} logins" if "logins" in codes else "few headers" if headers is not None and headers < 3 else "OK"
             out.append(("Security", main, ("" if headers is None else f"headers {headers}/6") + (" · core ✓" if core else ""), level, "" if headers is None else f"{headers} of 6 recommended security headers are set"))
         mail = rec.get("mail") or {}
         if mail.get("error") or not ("spf" in mail or "dmarc" in mail):
@@ -200,6 +201,23 @@ class Board:
                                       ("Database", unit(wp.get("db_mb"), "MB")), ("Autoloaded options", unit(wp.get("autoload_kb"), "KB")), ("Overdue tasks", wp.get("cron_overdue")),
                                       ("Core files", "could not be checked" if wp.get("core_checksums_ok") is None else "OK" if wp["core_checksums_ok"] else f"{wp.get('core_modified')} changed, {wp.get('core_missing')} missing"),
                                       ("Sign-up open", yes(wp.get("registration_open"))), ("New users yesterday", wp.get("new_users"))]))
+            has = lambda *keys: any(wp.get(k) is not None for k in keys)
+            names = lambda key: ", ".join(wp.get(key) or []) or "none"
+            changed, old_plugin = wp.get("plugins_changed"), rec.get("plugin") and tuple(map(int, re.findall(r"\d+", rec["plugin"])[:3])) < tuple(map(int, CONNECTOR.split(".")))
+            more = [("Plugin files", f"{', '.join(changed)} changed" if changed else "OK" if wp.get("plugins_verified") else "could not be checked")] if has("plugins_changed") else []
+            more += [("Plugins compared with the original", wp["plugins_verified"])] if has("plugins_verified") else []
+            more += [("PHP files between the uploads", wp["uploads_php"])] if has("uploads_php") else []
+            more += [("Removed from wordpress.org", names("plugins_closed")), ("No new version for 2 years", names("plugins_old"))] if has("plugins_closed", "plugins_old") else []
+            more += [("Hidden from search engines", yes(wp["search_hidden"]))] if has("search_hidden") else []
+            more += [("PHP errors visible to visitors", yes(wp["errors_shown"]))] if has("errors_shown") else []
+            more += [("Failed / successful logins", f"{wp.get('logins_failed')} / {wp.get('logins_ok')}")] if has("logins_failed") else []
+            more += [("Emails not sent yesterday", wp["mails_failed"])] if has("mails_failed") else []
+            more += [("Website folder", unit(wp["folder_mb"], "MB"))] if has("folder_mb") else []
+            more += [("Our plugin", f"{rec['plugin']}, new version {CONNECTOR} under Edit")] if old_plugin else []
+            if more:
+                out.append(("Files, plugins and logins", more))
+            if wp.get("suspicious_files"):
+                out.append(("Files to look at", [(name, "") for name in wp["suspicious_files"]]))
             waiting = rec.get("updates_waiting") or {}
             rows = [(f"WordPress {wp.get('core_update_version')}", f"{rec.get('core_waiting_days')} day(s), {wp.get('core_update_type')}")] if wp.get("core_updates") else []
             rows += [(i.split(":", 1)[1], f"{i.split(':', 1)[0]}, {n} day(s)") for i, n in sorted(waiting.items(), key=lambda x: (-x[1], x[0]))]
@@ -239,10 +257,11 @@ class Board:
         if any(get(r, "psi", "mobile", "score") is not None for _, r in records):
             out.append(("PageSpeed mobile, 30 days", charts.line([(i, get(r, "psi", "mobile", "score"), f"{d:%a %-d %b} · mobile {get(r, 'psi', 'mobile', 'score')}") for i, (d, r) in enumerate(records)],
                                                                 w=270, h=100, ymax=100, label="PageSpeed", xlabels=ends, refs=[(90, charts.WARN, "90")]), ""))
-        for title, path in (("Requests per day", ("log", "requests")), ("Login attempts per day", ("log", "auth", "login_posts"))):
-            if any(get(r, *path) is not None for _, r in records):
-                out.append((title, charts.bars([(get(r, *path), f"{d - dt.timedelta(days=1):%a %-d %b} · {get(r, *path)}") if get(r, *path) is not None else (None, "") for d, r in records],
-                                               w=270, h=100, label=title, xlabels=ends), "From the server log of the day before"))
+        for title, code in (("Requests per day", "requests"), ("Login attempts per day", "logins")):
+            values = [rules.METRICS[code].read(r, None) for _, r in records]
+            if any(v is not None for v in values):
+                out.append((title, charts.bars([(v, f"{d - dt.timedelta(days=1):%a %-d %b} · {v}") if v is not None else (None, "") for (d, _), v in zip(records, values)],
+                                               w=270, h=100, label=title, xlabels=ends), "Counted on the day before"))
         return [(title, Markup(svg), note) for title, svg, note in out]
 
     # ---------- servers, jobs, hosting accounts ----------
@@ -265,9 +284,9 @@ class Board:
     def account(self, c):
         data = json.loads(c["last_data"]) if c["last_data"] else None
         alerts = self.open_alerts(f"c{c['id']}", c)
-        rows = [] if not data or data.get("error") else [("Disk", f"{data['disk_gb']} GB" + (f" · {data['disk_pct']}%" if data.get("disk_pct") is not None else "")), ("Files", f"{data['files']:,}"), ("Databases", f"{data['db_mb']} MB")]
+        rows = [] if not data or data.get("error") else [("Disk", f"{data.get('disk_gb')} GB" + (f" · {data['disk_pct']}%" if data.get("disk_pct") is not None else ""))] + [("Files", f"{data['files']:,}")] * ("files" in data) + [("Databases", f"{data['db_mb']} MB")] * ("db_mb" in data)
         serious = [a["text"] for a in alerts if a["css"] != "info"]
-        return {"id": c["id"], "name": c["name"], "state": self.worst(alerts) if data else "na", "word": "Problem" if serious else "OK" if data else "Not checked yet", "rows": rows + [("Message", a["text"]) for a in alerts],
+        return {"id": c["id"], "name": c["name"], "state": self.worst(alerts) if data else "na", "word": "Problem" if serious else "OK" if data else "Waiting for the first report" if c["token"] else "Not checked yet", "rows": rows + [("Message", a["text"]) for a in alerts],
                 "checked": self.ago(data["checked"]) if data else "never", "attention": alerts}
 
     def self_card(self):

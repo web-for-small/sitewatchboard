@@ -1,12 +1,13 @@
 import io
 import json
 import re
+import time
 import zipfile
 
 import pytest
 from conftest import CODE, SETUP, Browser
 
-from sitewatchboard import forms
+from sitewatchboard import forms, health
 from sitewatchboard.web import create_app
 
 USER = "SELECT * FROM users"
@@ -228,13 +229,15 @@ def test_email_password_needs_protection(browser, db):
 # ---------- hosting ----------
 def test_hosting(browser, db, engine, add, monkeypatch):
     monkeypatch.setattr(engine.ssh, "account", lambda c: {"disk_gb": 9.0, "disk_pct": 91.0, "files": 5, "db_mb": 1})
-    assert "ssh-ed25519" in browser.text("/hosting/new")
     form = {"name": "Host", "target": "user@server.example.com", "port": "22", "php": "php", "script": "bin/site-metrics.php"}
+    db.run("INSERT INTO connections (name, target) VALUES ('Host', 'user@server.example.com')")     # from an older version
+    assert "ssh-ed25519" in browser.text("/hosting/1/edit")
     for bad in ({"target": "-oProxyCommand=x@y.com"}, {"target": "server.example.com"}, {"php": "php; rm -rf /"}, {"script": "../x"}, {"script": "$(id)"}):
-        browser.post("/hosting/new", {**form, **bad})
-        assert not one(db, "SELECT * FROM connections"), bad
-    browser.post("/hosting/new", form)
+        browser.post("/hosting/1/edit", {**form, **bad, "name": "Changed"})
+        assert one(db, "SELECT * FROM connections")["name"] == "Host", bad
+    browser.post("/hosting/1/edit", {**form, "port": "2222"})
     c = one(db, "SELECT * FROM connections")
+    assert c["port"] == 2222 and c["token"] is None
     engine.run_account(c["id"])
     assert "91.0%" in browser.text("/") and "Hosting account is 91.0% full" in browser.text("/")
     add(source="ssh", connection_id=c["id"], docroot="example.com", logname="example.com")
@@ -242,6 +245,87 @@ def test_hosting(browser, db, engine, add, monkeypatch):
     assert "connection works" in browser.post(f"/hosting/{c['id']}/test").get_data(as_text=True)
     with pytest.raises(forms.FormError):
         add(url="https://b.example", source="ssh", connection_id=c["id"], docroot="a; id")
+
+
+REPORT = {"schema": 1, "day": "2026-05-01", "account": {"disk_gb": 9.5, "disk_pct": 91, "files": 1000, "db_mb": 12}, "sites": [
+    {"domains": ["example.com", "www.example.com"], "wp": {"version": "7.2", "core_checksums_ok": True}, "log": {"requests": 77, "http_5xx": 0, "auth": {"login_posts": 3, "login_ok": 1}}, "php_errors": 0},
+    {"domains": ["other.example"], "log": {"requests": 5}}]}
+
+
+def test_the_hosting_sends_reports(browser, app, db, engine, add, monkeypatch):
+    monkeypatch.setattr(engine.ssh, "run", lambda *a, **k: pytest.fail("no login to the hosting"))
+    page = browser.post("/hosting/new", {"name": "Host", "target": "user@server.example.com"}).get_data(as_text=True)
+    c = one(db, "SELECT * FROM connections")
+    assert c["target"] == "" and len(c["token"]) >= 24 and "Waiting for the first report" in page and c["token"] not in page
+    db.set(public_url="https://board.example'; evil('")
+    script = browser.get("/hosting/1/sitewatchboard-report.php").get_data(as_text=True)
+    assert f"const SEND_TO = 'https://board.exampleevil/api/hosting/{c['token']}';" in script
+    engine.tick(time.time())
+    assert one(db, "SELECT last_day FROM connections")["last_day"] is None      # nothing to tell before the first report
+    m = add(url="https://www.example.com", source="ssh", connection_id=1)
+    assert m["docroot"] == ""
+    record = health.collect(m, connection=c, off=list(health.MEASURES))
+    assert "waiting for the first report" in record["ssh_error"]
+    send = lambda report, token=c["token"], **kw: app.test_client().post(f"/api/hosting/{token}", **(kw or {"json": report}))
+    assert send(REPORT, "x" * 32).status_code == 404 and send([1]).status_code == 400 and send({"schema": 2}).status_code == 400 and send(None, data=b"{", content_type="application/json").status_code == 400
+    assert send(None, data=b"[" * 200_000, content_type="application/json").status_code == 400
+    assert app.test_client().get(f"/api/hosting/{c['token']}").status_code != 200
+    db.run("INSERT INTO daily VALUES (?, ?, '{}')", (m["id"], db.day()))        # today's check was before the first report
+    answer = send(REPORT).get_json()
+    assert answer == {"ok": True, "msg": "Report received: 2 websites, 1 of them are monitored"} and m["id"] in engine.forced
+    assert "Hosting account is 91% full" in browser.text("/") and "1,000" in browser.text("/hosting") and "last report" in browser.text("/hosting")
+    c = one(db, "SELECT * FROM connections")
+    found = health.reported(c, "www.example.com")
+    assert found == {k: v for k, v in REPORT["sites"][0].items() if k != "domains"} == health.reported(c, "EXAMPLE.com") and "not in the report" in health.reported(c, "example.org")["ssh_error"]
+    # a website with our plugin gets its visits from the report
+    monkeypatch.setattr(health, "plugin_data", lambda url, secret: {"wp": {"version": "7.2", "logins_failed": 9, "logins_ok": 9}})
+    site = {"url": "https://example.com/", "source": "plugin", "secret": "x"}
+    off = [k for k in health.MEASURES if k not in ("logins", "traffic")]
+    assert health.collect(site, reports=[c], off=off)["log"]["requests"] == 77 and "log" not in health.collect({**site, "url": "https://example.org/"}, reports=[c], off=off)
+    # silence is a problem
+    old = json.loads(c["report"])
+    db.run("UPDATE connections SET report=?", (json.dumps({**old, "received": time.time() - 40 * 3600}),))
+    engine.run_account(1)
+    assert "No report for 40 hours" in browser.text("/") and "no report for 40 hours" in health.reported(one(db, "SELECT * FROM connections"), "example.com")["ssh_error"]
+    # a new address
+    browser.post("/hosting/1/renew")
+    assert send(REPORT).status_code == 404 and one(db, "SELECT token FROM connections")["token"] != c["token"]
+
+
+def test_a_report_with_nonsense(browser, app, db, add):
+    browser.post("/hosting/new", {"name": "Host"})
+    c = one(db, "SELECT * FROM connections")
+    add(url="https://example.com", source="ssh", connection_id=1)
+    junk = ["x", -1, 10 ** 400, [], {}, [[1]], {"a": 1}, True, None, ["\ud800"], "\ud800<b>"]
+    for bad in [{"account": j} for j in junk] + [{"account": {"disk_gb": j, "disk_pct": j, "files": j, "db_mb": j}} for j in junk] + [{"sites": j} for j in junk] + [{"sites": [j]} for j in junk] + [{"sites": [{"domains": j}]} for j in junk] + [
+            {"sites": [{"domains": ["example.com", j], "wp": j, "log": j, "php_errors": j}]} for j in junk]:
+        assert app.test_client().post(f"/api/hosting/{c['token']}", json={**REPORT, **bad}).status_code == 200, bad
+        for page in ("/", "/hosting", "/hosting/1/edit"):
+            assert browser.get(page).status_code == 200, (page, bad)
+
+
+def test_only_known_values_of_a_report_are_kept():
+    report = health.read_report({"sites": [{"domains": ["example.com"], "wp": {"version": ["x"], "admins": 2, "evil": 1}, "evil": "x", "ssh_error": "x"}], "account": {"disk_gb": "x", "files": 3, "evil": 1}})
+    assert report["account"] == {"files": 3}
+    assert report["sites"] == [{"domains": ["example.com"], "wp": {"admins": 2}, "ssh_error": "Hosting report: values that make no sense were left out (version)"}]
+
+
+def test_from_ssh_to_reports(browser, db, add):
+    db.run("INSERT INTO connections (name, target) VALUES ('Host', 'user@server.example.com')")
+    add(source="ssh", connection_id=1, docroot="example.com")
+    assert "Switch to reports" in browser.text("/hosting/1/edit")
+    assert "Download the script" in browser.post("/hosting/1/switch").get_data(as_text=True)
+    c = one(db, "SELECT * FROM connections")
+    assert c["token"] and c["target"] == "" and browser.post("/hosting/1/test").status_code == 404
+
+
+def test_reports_move_to_another_server(db, tmp_path):
+    db.run("INSERT INTO connections (name, target, token) VALUES ('Host', '', ?)", ("t" * 32,))
+    for with_secrets in (True, False):
+        new = type(db)(str(tmp_path / f"{with_secrets}.db"))
+        notes = forms.restore(new, json.loads(json.dumps(forms.export(db, with_secrets))))[2]
+        token = one(new, "SELECT token FROM connections")["token"]
+        assert (token == "t" * 32) is with_secrets and len(token) >= 24 and len(notes) == (0 if with_secrets else 1)
 
 
 def test_downloads(browser):

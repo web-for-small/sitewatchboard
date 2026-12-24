@@ -329,7 +329,7 @@ class Engine:
             if forced or (now >= self.hold.get(key, 0) and (row["last"] is None or (after and row["last"] < today))):
                 if self._submit(self.slow, self.running_daily, key, self.run_daily, row["id"], not forced):
                     self.forced.discard(row["id"])
-        for c in self.db.all("SELECT * FROM connections"):
+        for c in self.db.all("SELECT * FROM connections WHERE token IS NULL OR report IS NOT NULL"):
             key = ("host", c["id"])
             if now >= self.hold.get(key, 0) and (c["last_day"] is None or (after and c["last_day"] < today)):
                 self._submit(self.slow, self.running_daily, key, self.run_account, c["id"])
@@ -368,7 +368,8 @@ class Engine:
         connection = self.db.one("SELECT * FROM connections WHERE id=?", (m["connection_id"],)) if m["connection_id"] else None
         today = self.db.day()
         yesterday = dt.date.fromisoformat(today) - dt.timedelta(days=1)
-        record = health.collect(m, psi_key=self.db.get("psi_key"), ssh=self.ssh, connection=connection, yesterday=yesterday, off=health.skipped(self.db, m))
+        record = health.collect(m, psi_key=self.db.get("psi_key"), ssh=self.ssh, connection=connection, yesterday=yesterday, off=health.skipped(self.db, m),
+                                reports=self.db.all("SELECT * FROM connections WHERE token IS NOT NULL AND report IS NOT NULL") if m["source"] == "plugin" else ())
         record["checked"] = time.time()
         record["uptime_24h"], record["resp_24h"] = self.last_24h(monitor_id)
         older = [json.loads(r["data"]) for r in self.db.all("SELECT data FROM daily WHERE monitor_id=? AND day<? ORDER BY day DESC LIMIT 60", (monitor_id, today))]
@@ -389,7 +390,9 @@ class Engine:
         c = self.db.one("SELECT * FROM connections WHERE id=?", (connection_id,))
         if not c:
             return None
-        data = self.ssh.account(c)
+        data = health.reported_account(c) if c["token"] else self.ssh.account(c)
+        if data is None:
+            return None
         with self.db.write() as con:
             c = con.execute("SELECT * FROM connections WHERE id=?", (connection_id,)).fetchone()
             if not c:
@@ -401,6 +404,24 @@ class Engine:
             if tell:
                 self._tell(con, {"id": 0, "name": c["name"], "url": ""}, rule_list, before, found, acks.active(c), True)
         return data
+
+    def hosting_report(self, token, report):
+        """A hosting account sent its figures. Returns how many of our websites are in it, or None for a wrong address."""
+        with self.db.write() as con:
+            c = con.execute("SELECT id FROM connections WHERE token=?", (token,)).fetchone()
+            if not c:
+                return None
+            con.execute("UPDATE connections SET report=? WHERE id=?", (json.dumps(report), c["id"]))
+        self.run_account(c["id"])
+        fresh, count = {"name": "", "report": json.dumps(report)}, 0
+        for m in self.db.all("SELECT * FROM monitors WHERE kind='site' AND state='active' AND (source='plugin' OR (source='ssh' AND connection_id=?))", (c["id"],)):
+            found = health.reported(fresh, net.parse_url(m["url"])[1])
+            if found.get("wp") or found.get("log"):
+                count += 1
+                last = self.db.one("SELECT data FROM daily WHERE monitor_id=? AND day=?", (m["id"], self.db.day()))
+                if last and not {"log", "wp"} & set(json.loads(last["data"])):
+                    self.forced.add(m["id"])        # the first figures: do not wait for tomorrow
+        return count
 
     # ---------- SSH key ----------
     def public_key(self):

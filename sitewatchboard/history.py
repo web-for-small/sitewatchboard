@@ -16,8 +16,8 @@ FROM_CHECKS = "count(*), sum(NOT ok), count(CASE WHEN ok THEN ms END), total(CAS
 VALUES = {code: m for code, m in rules.METRICS.items() if m.where == "site" and code != "speed_drop"}
 # which values belong to which measurement; needed for old monthly averages, where the full record is gone
 HIDES = {"tls": ["tls_days"], "domain": ["domain_days"], "speed": ["speed", "speed_desktop", "lcp", "cls", "tbt", "page_kb"], "homepage": ["ttfb"], "headers": ["headers"], "core": ["core_days"],
-         "updates": ["update_days"], "php": ["php"], "plugins": ["plugins"], "users": ["new_users", "admins"], "cron": ["cron"], "database": ["db_mb", "autoload_kb"], "php_errors": ["php_fatals", "php_errors"],
-         "5xx": ["http_5xx"], "traffic": ["requests", "traffic_mb", "http_4xx"], "logins": ["logins", "signups"]}
+         "updates": ["update_days"], "php": ["php"], "plugins": ["plugins"], "users": ["new_users", "admins"], "cron": ["cron"], "mails": ["mails_failed"], "plugin_files": ["uploads_php"], "folder": ["folder_mb"], "database": ["db_mb", "autoload_kb"], "php_errors": ["php_fatals", "php_errors"],
+         "5xx": ["http_5xx"], "traffic": ["requests", "traffic_mb", "http_4xx"], "logins": ["logins", "logins_ok", "signups"]}
 
 
 def add(con, monitor_id, day, now, ok, ms):

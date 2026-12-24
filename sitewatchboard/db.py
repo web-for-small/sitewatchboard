@@ -103,6 +103,12 @@ MIGRATIONS = [
     """
     CREATE TABLE ended_sessions (id TEXT PRIMARY KEY, until REAL NOT NULL) WITHOUT ROWID;
     """,
+    # 7: hosting accounts send reports (with a token), so no login to them is needed
+    """
+    ALTER TABLE connections ADD COLUMN token TEXT;
+    ALTER TABLE connections ADD COLUMN report TEXT;
+    CREATE UNIQUE INDEX connections_token ON connections (token);
+    """,
 ]
 
 DEFAULTS = {

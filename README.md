@@ -22,8 +22,11 @@ Website monitoring you host yourself. One dashboard shows whether your websites 
 - Security headers, spam words on the homepage, spam blacklists
 
 **WordPress websites, if you connect them**
-- Waiting updates, changed core files, PHP errors, database size
-- Visits and login attempts from the server log (cPanel hosting over SSH only)
+- Waiting updates, changed WordPress and plugin files, PHP files between the uploads
+- Plugins that were abandoned or removed from wordpress.org
+- PHP errors, failed emails, logins, new users, size of the database and the website folder
+- Whether the website is hidden from Google by mistake
+- Visits, server errors and disk use, if your hosting sends reports
 
 **Backups and scheduled jobs**
 - Your job calls a private address when it finishes. You get an alert if it fails or stays silent.
@@ -134,9 +137,13 @@ Turn on two-step login under *My login*. You can require it for everybody under 
 
 ## Connect WordPress
 
-**Any hosting:** choose *With our plugin* when you add or edit the website. Download the plugin there, install it in WordPress, and copy the secret from *Settings > SiteWatchBoard*. The plugin can only read health information.
+**Any hosting:** choose *With our plugin* when you add or edit the website. Download the plugin there, install it in WordPress, and copy the secret from *Settings > SiteWatchBoard*. Nobody can change anything through the plugin. It is not in the plugin directory of WordPress, so it does not update itself: SiteWatchBoard tells you when there is a new version. Upload it the same way.
 
-**cPanel hosting with SSH:** open *Hosting* and add the account. The page shows a public key for cPanel and a script to upload. This also gives you visits, login attempts and disk use. It needs WP-CLI on the server.
+**Reports from your hosting:** open *Hosting* and add the account. You get a small script and a line for a cron job. The hosting then sends its figures once a day: disk use, visits, server errors and login attempts, and WordPress details too if WP-CLI is there. SiteWatchBoard needs no login to your hosting. The script finds the websites of a cPanel account by itself. On other Linux servers you write them into the script.
+
+Use both together: a website with the plugin also gets its visits and server errors from the report.
+
+If a firewall or a country rule protects your dashboard, let your servers reach the addresses that start with `/api/`.
 
 ## Backups and jobs
 
@@ -166,7 +173,7 @@ These go into `.env`. All are optional.
 - **Move to another server:** *Settings* has an export and import of your list. To move the history and users too, stop the app and copy the `data` volume.
 - **If this server itself dies**, it cannot tell you. Put a free check from a service such as [healthchecks.io](https://healthchecks.io) under *Settings > Outside watchdog address*.
 - One language (English) and no public status page for now.
-- It sends no usage data. It contacts your websites, DNS, domain registries (rdap.org and whois), two spam blacklists, your alert service, and Google if you add a key.
+- It sends no usage data. It contacts your websites, DNS, domain registries (rdap.org and whois), two spam blacklists, your alert service, and Google if you add a key. The WordPress plugin asks wordpress.org about updates, official files and abandoned plugins.
 
 ## Help and changes
 

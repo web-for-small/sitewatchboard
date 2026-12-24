@@ -107,7 +107,7 @@ def create_app(db, engine, setup_code=None):
     @app.before_request
     def gate():
         name = request.endpoint
-        if name in ("static", "healthz", "push"):
+        if name in ("static", "healthz", "push", "hosting_report"):
             return None
         g.user = None
         ready = db.one("SELECT 1 FROM users") is not None
@@ -156,7 +156,7 @@ def create_app(db, engine, setup_code=None):
     @app.errorhandler(500)
     def problem(error):
         text = {404: "This page does not exist.", 405: "This action is not possible here.", 413: "The file is too large."}.get(getattr(error, "code", 500), "Something went wrong. The log has the details.")
-        if request.endpoint == "push":
+        if request.endpoint in ("push", "hosting_report"):
             return {"ok": False, "msg": text}, getattr(error, "code", 500)
         return render_template("message.html", title="Problem", text=text), getattr(error, "code", 500) or 500
 
@@ -596,22 +596,22 @@ def create_app(db, engine, setup_code=None):
         return render_template("hosting.html", accounts=[{**board.account(c), "c": c, "used": used.get(c["id"], 0)} for c in db.all("SELECT * FROM connections ORDER BY name")])
 
     def connection_form(old=None):
-        values = dict(old) if old else {"port": 22, "php": "php", "script": "bin/site-metrics.php"}
+        values = dict(old) if old else {}
         if request.method == "POST":
             values.update(request.form.to_dict())
             try:
-                new = forms.connection(db, request.form, old)
+                new = forms.connection(db, request.form if old else {"name": request.form.get("name")}, old)
                 with db.write() as con:
                     if old:
                         con.execute(f"UPDATE connections SET {', '.join(f'{k}=?' for k in new)}, last_day=NULL WHERE id=?", (*new.values(), old["id"]))
                     else:
-                        con.execute(f"INSERT INTO connections ({', '.join(new)}) VALUES (?, ?, ?, ?, ?)", tuple(new.values()))
+                        added = con.execute(f"INSERT INTO connections ({', '.join(new)}) VALUES ({', '.join('?' * len(new))})", tuple(new.values())).lastrowid
                 engine.hold.clear()
-                flash("Saved. The connection is tested in the background.", "ok")
-                return redirect(url_for("hosting"))
+                flash("Saved." if old else "Saved. Now follow the steps on this page.", "ok")
+                return redirect(url_for("hosting") if old else url_for("hosting_edit", connection_id=added))
             except forms.FormError as e:
                 flash(str(e), "bad")
-        return render_template("hosting_form.html", old=old, v=values, key=engine.public_key())
+        return render_template("hosting_form.html", old=old, v=values, key=engine.public_key() if old and not old["token"] else "")
 
     @app.route("/hosting/new", methods=["GET", "POST"])
     def hosting_new():
@@ -624,9 +624,13 @@ def create_app(db, engine, setup_code=None):
     @app.post("/hosting/<int:connection_id>/<action>")
     def hosting_action(connection_id, action):
         c = db.one("SELECT * FROM connections WHERE id=?", (connection_id,)) or abort(404)
-        if action == "test":
+        if action == "test" and not c["token"]:
             data = engine.run_account(c["id"], tell=False) or abort(404)
             flash(f"The connection failed: {data['error']}" if data.get("error") else "The connection works.", "bad" if data.get("error") else "ok")
+        elif action in ("renew", "switch"):
+            db.run("UPDATE connections SET token=?, target='', report=NULL WHERE id=?", (secrets.token_urlsafe(24), c["id"]))
+            flash("Download the script and put it on the hosting account. The old way does not work any more.", "ok")
+            return redirect(url_for("hosting_edit", connection_id=c["id"]))
         elif action == "delete":
             if db.one("SELECT 1 FROM monitors WHERE connection_id=?", (c["id"],)):
                 flash("Websites still use this hosting account. Change them first.", "bad")
@@ -636,6 +640,33 @@ def create_app(db, engine, setup_code=None):
         else:
             abort(404)
         return redirect(url_for("hosting"))
+
+    @app.get("/hosting/<int:connection_id>/sitewatchboard-report.php")
+    def hosting_script(connection_id):
+        """The script with the private address of this account inside."""
+        c = db.one("SELECT * FROM connections WHERE id=? AND token IS NOT NULL", (connection_id,)) or abort(404)
+        with open(os.path.join(CONNECTORS, "site-metrics.php"), encoding="utf-8") as f:
+            text = f.read()
+        base = db.get("public_url") or request.host_url.rstrip("/")
+        text = text.replace("const SEND_TO = '';", "const SEND_TO = '" + re.sub(r"[^A-Za-z0-9:/._\[\]-]", "", base) + f"/api/hosting/{c['token']}';", 1)
+        return send_file(io.BytesIO(text.encode()), as_attachment=True, download_name="sitewatchboard-report.php", mimetype="application/octet-stream")
+
+    @app.post("/api/hosting/<token>")
+    def hosting_report(token):
+        if reports.blocked():
+            return {"ok": False, "msg": "Too many wrong addresses"}, 429
+        if not db.one("SELECT 1 FROM connections WHERE token=?", (token,)):
+            reports.take()
+            return {"ok": False, "msg": "Unknown address"}, 404
+        try:
+            data = request.get_json(silent=True)
+        except RecursionError:
+            data = None
+        if not isinstance(data, dict) or data.get("schema") != 1:
+            return {"ok": False, "msg": "This is not a report of the SiteWatchBoard script"}, 400
+        report = health.read_report(data)
+        count = engine.hosting_report(token, report)
+        return {"ok": True, "msg": f"Report received: {len(report['sites'])} websites, {count} of them are monitored"}
 
     @app.get("/download/<name>")
     def download(name):

@@ -18,6 +18,7 @@ from publicsuffixlist import PublicSuffixList
 from . import net
 
 SPAM_WORDS = ("viagra", "casino", "cialis", "porn", "payday loan", "replica watches")
+CONNECTOR = "1.1.0"       # the version of our WordPress plugin that comes with this app
 PLUGIN_ROUTE = "/sitewatchboard/v1/health"
 _PSL_ALL, _PSL_ICANN = PublicSuffixList(), PublicSuffixList(only_icann=True)
 
@@ -207,13 +208,16 @@ def _group(value):
 
 
 INSIDE = {
-    "wp": {**dict.fromkeys(("core_updates", "plugin_updates", "theme_updates", "plugins_active", "admins", "db_mb", "autoload_kb", "core_modified", "core_missing", "cron_overdue", "new_users"), _number),
+    "wp": {**dict.fromkeys(("core_updates", "plugin_updates", "theme_updates", "plugins_active", "admins", "db_mb", "autoload_kb", "core_modified", "core_missing", "cron_overdue", "new_users",
+                          "logins_failed", "logins_ok", "mails_failed", "uploads_php", "folder_mb", "plugins_verified"), _number),
            "version": _text, "php": _text, "core_update_version": _text, "core_update_type": lambda v: v if v in ("minor", "major") else None,
-           "plugins_to_update": _list(_name, 500), "themes_to_update": _list(_name, 500), "core_checksums_ok": _flag, "registration_open": _flag},
+           "plugins_to_update": _list(_name, 500), "themes_to_update": _list(_name, 500), "core_checksums_ok": _flag, "registration_open": _flag,
+           "search_hidden": _flag, "errors_shown": _flag, **dict.fromkeys(("plugins_changed", "plugins_closed", "plugins_old"), _list(_name, 100)), "suspicious_files": _list(_text, 10)},
     "log": {**dict.fromkeys(("requests", "http_5xx", "http_4xx", "mb", "wp_login_hits", "xmlrpc_hits"), _number),
             "auth": {**dict.fromkeys(("login_posts", "login_ok", "login_blocked", "register_posts", "register_blocked", "xmlrpc_posts", "unique_ips"), _number), "top_ips": _list(_list(_cell, 2), 10)}},
-    "php_errors": _number, "php_fatals": _number, "php_error_groups": _list(_group, 10),
+    "php_errors": _number, "php_fatals": _number, "php_error_groups": _list(_group, 10), "plugin": _text,
 }
+ACCOUNT = dict.fromkeys(("disk_gb", "disk_pct", "files", "db_mb"), _number)
 
 
 def tidy(data, shape, wrong):
@@ -241,7 +245,16 @@ def nonsense(wrong):
 
 # ---------- inside WordPress ----------
 def plugin_data(url, secret):
-    """Signed request to the SiteWatchBoard Connector plugin."""
+    """Everything our plugin finds. On a big website it needs more than one request to look at all files."""
+    for wait in (2, 2, 2, 0):
+        found, unfinished = _ask_plugin(url, secret)
+        if not unfinished or not wait:
+            return found
+        time.sleep(wait)        # a signature is made of the time and works only once
+
+
+def _ask_plugin(url, secret):
+    """(result, is there more to come?). Signed request to the SiteWatchBoard Connector plugin."""
     base = url.split("?", 1)[0].rstrip("/")
     last = "no answer"
     for address in (f"{base}/wp-json{PLUGIN_ROUTE}", f"{base}/?rest_route={PLUGIN_ROUTE}"):   # second form: plain permalinks
@@ -250,18 +263,18 @@ def plugin_data(url, secret):
         try:
             r = net.fetch(address, "POST", {"X-SWB-Time": stamp, "X-SWB-Sig": signature, "Content-Length": "0"}, b"", timeout=90, redirects=0)
             if r.status in (301, 302, 307, 308):
-                return {"plugin_error": f"The website redirects to {r.headers.get('location', '?')[:100]}. Use that address for this website."}
+                return {"plugin_error": f"The website redirects to {r.headers.get('location', '?')[:100]}. Use that address for this website."}, False
             data = json.loads(r.body) if r.status == 200 else None
             if isinstance(data, dict) and data.get("schema") == 1 and isinstance(data.get("wp"), dict):
                 wrong = []
                 found = tidy(data, {k: v for k, v in INSIDE.items() if k != "log"}, wrong)
-                return {**found, "plugin_error": f"WordPress plugin: {nonsense(wrong)}"} if wrong else found
+                return ({**found, "plugin_error": f"WordPress plugin: {nonsense(wrong)}"} if wrong else found), data.get("unfinished") is True
             last = "not found or wrong secret" if r.status == 404 else "too many wrong attempts" if r.status == 429 else f"HTTP {r.status}"
         except net.NetError as e:
             last = str(e)
         except (ValueError, RecursionError):
             last = "unexpected answer"
-    return {"plugin_error": f"WordPress plugin: {last}"}
+    return {"plugin_error": f"WordPress plugin: {last}"}, False
 
 
 class SSH:
@@ -340,6 +353,50 @@ class SSH:
             return {"error": "The server did not send cPanel usage data"}
 
 
+# ---------- hosting accounts that send reports ----------
+LATE = 30 * 3600        # a report comes once a day
+
+
+def read_report(data):
+    """What the script on a hosting account sent, reduced to the values that make sense."""
+    sites = []
+    for site in data["sites"][:500] if isinstance(data.get("sites"), list) else ():
+        names = site.get("domains") if isinstance(site, dict) else None
+        names = [n.lower() for n in names[:50] if isinstance(n, str) and re.fullmatch(r"[A-Za-z0-9.-]{1,253}", n)] if isinstance(names, list) else []
+        if names:
+            wrong = []
+            found = tidy(site, INSIDE, wrong)
+            sites.append({"domains": names, **found, **({"ssh_error": f"Hosting report: {nonsense(wrong)}"} if wrong else {})})
+    return {"received": time.time(), "account": tidy(data.get("account") or {}, ACCOUNT, []), "sites": sites}
+
+
+def _report(connection):
+    """(report, None), or (None, what is wrong with it)."""
+    report = json.loads(connection["report"]) if connection["report"] else None
+    if not report:
+        return None, "waiting for the first report"
+    hours = (time.time() - report["received"]) / 3600
+    return (report, None) if hours * 3600 < LATE else (None, f"no report for {hours:.0f} hours. Is the cron job still there?")
+
+
+def reported(connection, host):
+    """The part of a hosting report about one website."""
+    report, problem = _report(connection)
+    plain_name = host.lower().removeprefix("www.")
+    site = next((s for s in report["sites"] if plain_name in (d.removeprefix("www.") for d in s["domains"])), None) if report else None
+    if site is None:
+        return {"ssh_error": f"Hosting account {connection['name']}: " + (problem or "this website is not in the report")}
+    found = {k: v for k, v in site.items() if k != "domains"}
+    return found or {"ssh_error": f"Hosting account {connection['name']}: no figures about this website"}
+
+
+def reported_account(connection):
+    if not connection["report"]:
+        return None
+    report, problem = _report(connection)
+    return report["account"] or {"error": "The report has no disk figures"} if report else {"error": problem[0].upper() + problem[1:]}
+
+
 # ---------- what is measured ----------
 # key: (label, group, where the values are in the daily record)
 MEASURES = {
@@ -358,12 +415,18 @@ MEASURES = {
     "php": ("PHP version", "WordPress", ("wp.php",)),
     "plugins": ("Number of plugins", "WordPress", ("wp.plugins_active",)),
     "users": ("Administrators, new users, open sign-up", "WordPress", ("wp.admins", "wp.new_users", "wp.registration_open")),
+    "plugin_files": ("Changed plugin files, PHP files between the uploads", "WordPress", ("wp.plugins_changed", "wp.plugins_verified", "wp.uploads_php", "wp.suspicious_files")),
+    "care": ("Abandoned plugins", "WordPress", ("wp.plugins_closed", "wp.plugins_old")),
+    "search": ("Hidden from search engines", "WordPress", ("wp.search_hidden",)),
+    "folder": ("Size of the website folder", "WordPress", ("wp.folder_mb",)),
     "cron": ("Overdue tasks", "WordPress", ("wp.cron_overdue",)),
     "database": ("Database size", "WordPress", ("wp.db_mb", "wp.autoload_kb")),
     "php_errors": ("PHP errors", "Errors and traffic", ("php_errors", "php_fatals", "php_error_groups")),
     "5xx": ("Server errors", "Errors and traffic", ("log.http_5xx",)),
     "traffic": ("Visits and data", "Errors and traffic", ("log.requests", "log.mb", "log.http_4xx")),
-    "logins": ("Login and sign-up attempts", "Errors and traffic", ("log.auth",)),
+    "logins": ("Login and sign-up attempts", "Errors and traffic", ("log.auth", "wp.logins_failed", "wp.logins_ok")),
+    "mails": ("Emails that could not be sent", "Errors and traffic", ("wp.mails_failed",)),
+    "errors_shown": ("PHP errors visible to visitors", "Errors and traffic", ("wp.errors_shown",)),
 }
 
 
@@ -384,7 +447,8 @@ def strip(record, off):
 
 
 # ---------- one full check ----------
-def collect(monitor, *, psi_key="", ssh=None, connection=None, yesterday=None, off=()):
+def collect(monitor, *, psi_key="", ssh=None, connection=None, reports=(), yesterday=None, off=()):
+    """`connection`: the hosting account of this website. `reports`: all accounts that send reports."""
     url, host = monitor["url"], net.parse_url(monitor["url"])[1]
     domain = registered_domain(host)
     record = {"http": homepage(url), "domain": domain, "domain_days": domain_days(domain) if domain and "domain" not in off else None,
@@ -394,8 +458,10 @@ def collect(monitor, *, psi_key="", ssh=None, connection=None, yesterday=None, o
         record["psi"] = page_speed(url, psi_key)
     if monitor["source"] == "plugin":
         record.update(plugin_data(url, monitor["secret"]))
+        if log := next((found["log"] for c in reports if "log" in (found := reported(c, host))), None):
+            record["log"] = log         # visits and server errors are only in the server log
     elif monitor["source"] == "ssh" and connection:
-        record.update(ssh.site(connection, monitor["docroot"], monitor["logname"], yesterday))
+        record.update(reported(connection, host) if connection["token"] else ssh.site(connection, monitor["docroot"], monitor["logname"], yesterday))
     return strip(record, off)
 
 

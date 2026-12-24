@@ -4,6 +4,22 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.9.0 - 2026-12-24
+
+WordPress plugin 1.1.0 belongs to this version. Please upload it again on your websites: the old one still works, but does not know the new values.
+
+### New
+- **The hosting sends reports.** A small script on the hosting sends disk use, visits, server errors, login attempts and WordPress details once a day. SiteWatchBoard needs no login to the hosting any more, and the script finds all websites of a cPanel account by itself. Accounts that are read over SSH keep working and can switch with one button. New ones cannot be added.
+- The WordPress plugin finds changed plugin files, PHP files between the uploads, plugins that were abandoned or removed from wordpress.org, emails that could not be sent, logins, PHP errors that visitors can see, a website that is hidden from search engines, and the size of the website folder. There are new alerts for them. As always you can change them, or switch the measurements off.
+- Websites with the plugin also get their visits and server errors when their hosting sends reports.
+- The page of a website says when there is a new version of the plugin.
+
+### Fixed
+- A waiting WordPress security release was reported as a big release, so the alert *WordPress security update not installed* never came with the plugin. Over SSH it could name the wrong version.
+- The plugin locked an address after 10 wrong tries instead of 20, and also after 20 right ones in a minute.
+- The plugin no longer reports 0 when it could not find something out, for example when PHP writes no error log it can read. It also reads the error log of the admin pages.
+- The hosting script reports the PHP version of the website, not the one of the command line.
+
 ## 1.8.2 - 2026-12-24
 
 Corrections after a full security check. Please update if other people have a login on your dashboard, or if you read websites with the WordPress plugin or over SSH.
