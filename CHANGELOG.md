@@ -4,6 +4,17 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.6.0 - 2026-12-24
+
+### New
+- **Choose what is measured**, for all websites or for one. What is switched off is not checked, not shown and causes no alerts.
+- **Data page** for every website, server port and job: each single check with its response time, averages per hour, day and month, and all values of the daily health check. With a date filter, a chart and a CSV download.
+- **Choose how long results are kept.** Single checks become averages per hour and per day. Old days become one average per month, which stays for good.
+
+### Changed
+- The two switches for PageSpeed and mail records are now part of the list of measurements. Your choices are kept.
+- After the update, averages are made from the checks that are still stored.
+
 ## 1.5.0 - 2026-12-24
 
 ### New

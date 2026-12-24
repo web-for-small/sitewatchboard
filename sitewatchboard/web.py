@@ -1,4 +1,5 @@
 """The pages, the login and the report address."""
+import csv
 import datetime as dt
 import hmac
 import io
@@ -14,9 +15,10 @@ import zoneinfo
 
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from flask.sessions import SecureCookieSessionInterface
+from markupsafe import Markup
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import __version__, accounts, acks, forms, net, notify, rules
+from . import __version__, accounts, acks, charts, forms, health, history, net, notify, rules
 from .board import Board
 from .engine import check_port, check_site, duration
 
@@ -159,6 +161,13 @@ def create_app(db, engine, setup_code=None):
             return {"ok": False, "msg": text}, getattr(error, "code", 500)
         return render_template("message.html", title="Problem", text=text), getattr(error, "code", 500) or 500
 
+    def measures():
+        """[(group, [(key, label)])] of everything that can be measured."""
+        out = {}
+        for key, (label, group, _) in health.MEASURES.items():
+            out.setdefault(group, []).append((key, label))
+        return list(out.items())
+
     def find(monitor_id, *states):
         m = db.one("SELECT * FROM monitors WHERE id=?", (monitor_id,))
         if not m or not g.user.sees(m) or (states and m["state"] not in states):
@@ -240,9 +249,61 @@ def create_app(db, engine, setup_code=None):
         return render_template("monitor.html", s=view, m=m, charts=chart, recent=recent, outages=board.outages(400, m["id"], 50),
                                report=(db.get("public_url") or request.host_url.rstrip("/")) + f"/api/push/{m['token']}" if m["kind"] == "push" and g.user.admin else None)
 
+    # ---------- the stored results as a table ----------
+    def table(monitor_id):
+        m, a = find(monitor_id), request.args
+        view = a.get("view", "checks")
+        if view not in history.VIEWS or (view == "health" and m["kind"] != "site"):
+            abort(404)
+
+        def day(key):
+            try:
+                return dt.date.fromisoformat(a.get(key, "")) if a.get(key) else None
+            except ValueError:
+                return None
+        return m, history.Table(db, m, view, day("from"), day("to"), bool(a.get("failed")))
+
+    @app.get("/monitors/<int:monitor_id>/data")
+    def data(monitor_id):
+        m, t = table(monitor_id)
+        size, total = 200, t.count()
+        page = min(max(request.args.get("page", 1, type=int), 1), max((total - 1) // size + 1, 1))
+        rows, chart = list(t.rows(size, (page - 1) * size)), None
+        heads = t.heads()
+        if t.view == "health":              # only the columns that have something
+            used = [i for i in range(len(heads)) if i == 0 or any(r[i] is not None for r in rows)]
+            heads, rows = [heads[i] for i in used], [[r[i] for i in used] for r in rows]
+        elif len(rows) > 1:
+            mean = 2 if t.view == "checks" else heads.index("Average (ms)")
+            points = [(i, None if r[1] == "Failed" else r[mean], f"{r[0]} · " + ("-" if r[mean] is None else f"{r[mean]:.0f} ms")) for i, r in enumerate(reversed(rows))]
+            band = None if t.view == "checks" else [(r[mean + 1], r[mean + 2]) for r in reversed(rows)]
+            chart = Markup(charts.line(points, w=1100, h=150, label="Response time", band=band, xlabels=[(0, rows[-1][0]), (len(rows) - 1, rows[0][0])]))
+        kept = {k: request.args[k] for k in ("view", "from", "to", "failed") if request.args.get(k)}
+        return render_template("data.html", m=m, t=t, views={k: v for k, v in history.VIEWS.items() if k != "health" or m["kind"] == "site"}, heads=heads, rows=rows, chart=chart, total=total, page=page, pages=(total - 1) // size + 1, kept=kept)
+
+    @app.get("/monitors/<int:monitor_id>/data.csv")
+    def data_csv(monitor_id):
+        m, t = table(monitor_id)
+
+        def lines():
+            out = io.StringIO()
+            write = csv.writer(out)
+            # a text that starts like a formula must not run in a spreadsheet
+            safe = lambda v: "" if v is None else "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+            write.writerow(t.heads())
+            for i, row in enumerate(t.rows()):
+                write.writerow([safe(v) for v in row])
+                if i % 500 == 0:
+                    yield out.getvalue()
+                    out.seek(0)
+                    out.truncate()
+            yield out.getvalue()
+        name = re.sub(r"[^A-Za-z0-9.-]+", "-", m["name"]).strip("-.") or "monitor"
+        return Response(lines(), mimetype="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}-{t.view}.csv"'})
+
     # ---------- add and edit ----------
     def monitor_form(kind, old=None):
-        values = dict(old) if old else {"interval_s": 300 if kind == "site" else 300, "want_speed": 1, "want_mail": 1, "source": "none", "port": 22, "every": 26, "unit": "hours"}
+        values = dict(old) if old else {"interval_s": 300 if kind == "site" else 300, "source": "none", "port": 22, "every": 26, "unit": "hours"}
         if old and kind == "push":
             values["unit"] = next(u for u in ("days", "hours", "minutes") if old["interval_s"] % forms.UNITS[u] == 0 or u == "minutes")
             values["every"] = old["interval_s"] // forms.UNITS[values["unit"]]
@@ -251,7 +312,7 @@ def create_app(db, engine, setup_code=None):
             f = request.form.to_dict()
             if not g.user.admin:        # others change these few fields; the rest stays as it is
                 f = {**{k: v for k, v in dict(old).items() if v is not None}, **{k: v for k, v in f.items() if k in ("name", "keyword", "interval_s", "every", "unit", "anyway")}}
-            values.update({"want_speed": 0, "want_mail": 0} if kind == "site" else {}, **f)
+            values.update(f)
             try:
                 new = forms.monitor(db, f, kind, old)
                 # try it before saving, so a typing mistake shows up now and not as an alert
@@ -264,6 +325,8 @@ def create_app(db, engine, setup_code=None):
                         flash(f"{new['name']} answered in {ms:.0f} ms.", "ok")
                 if not failed:
                     monitor_id = forms.save_monitor(db, new, old)
+                    if old and new.get("skip", "") != old["skip"]:
+                        engine.refresh_alerts()
                     if not old or old["state"] == "active":
                         engine.check_now(monitor_id)
                     if old:
@@ -276,7 +339,8 @@ def create_app(db, engine, setup_code=None):
             except forms.FormError as e:
                 flash(str(e), "bad")
         values.pop("secret", None)
-        return render_template("monitor_form.html", kind=kind, old=old, v=values, failed=failed, groups=db.all("SELECT * FROM groups ORDER BY position, id"),
+        skip = forms.skipped(values) if kind == "site" else []
+        return render_template("monitor_form.html", measures=measures(), skip=skip, everywhere=db.get("off"), kind=kind, old=old, v=values, failed=failed, groups=db.all("SELECT * FROM groups ORDER BY position, id"),
                                connections=db.all("SELECT * FROM connections ORDER BY name"), has_secret=bool(old and old["secret"]))
 
     @app.route("/monitors/new", methods=["GET", "POST"])
@@ -584,13 +648,24 @@ def create_app(db, engine, setup_code=None):
                 elif f.get("forget_psi"):
                     values["psi_key"] = ""
                 values["require_two_step"] = forms.on(f, "require_two_step")
+                if "keep_checks" in f:
+                    values.update(forms.keep(f))
                 db.set(**values)
                 flash("Saved.", "ok")
                 return redirect(url_for("settings"))
             except forms.FormError as e:
                 flash(str(e), "bad")
-        return render_template("settings.html", zones=sorted(zoneinfo.available_timezones()), form=request.form, has_psi=bool(db.get("psi_key")),
+        return render_template("settings.html", zones=sorted(zoneinfo.available_timezones()), form=request.form, has_psi=bool(db.get("psi_key")), size=os.path.getsize(db.path) / 1e6, stored=db.one("SELECT count(*) FROM checks")[0],
                                groups=db.all("SELECT g.*, (SELECT count(*) FROM monitors m WHERE m.group_id = g.id) AS used FROM groups g ORDER BY position, id"))
+
+    @app.route("/settings/measurements", methods=["GET", "POST"])
+    def measurements():
+        if request.method == "POST":
+            db.set(off=forms.skipped({**request.form.to_dict(), "measures": "1"}))
+            engine.refresh_alerts()
+            flash("Saved.", "ok")
+            return redirect(url_for("measurements"))
+        return render_template("measurements.html", measures=measures(), off=db.get("off"))
 
     @app.post("/settings/groups")
     def groups():

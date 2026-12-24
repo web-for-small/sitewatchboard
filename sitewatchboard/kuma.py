@@ -5,6 +5,7 @@ import sqlite3
 import time
 
 from . import forms
+from . import history as results
 
 PLAIN = {"uptime", "http", "https", "website", "status", "site"}      # says nothing without the folder name
 
@@ -105,7 +106,7 @@ def load(db, path, jobs=True):
                     if group:
                         forms.add_group(db, group, quiet=True)
                         data["group_id"] = con.execute("SELECT id FROM groups WHERE name=?", (group,)).fetchone()[0]
-                    data.update(url=m["url"], keyword=(m.get("keyword") or "") if m["type"] == "keyword" else "", source="none", want_speed=1, want_mail=1)
+                    data.update(url=m["url"], keyword=(m.get("keyword") or "") if m["type"] == "keyword" else "", source="none")
                     twin = con.execute("SELECT 1 FROM monitors WHERE url=?", (tidy(m["url"]),)).fetchone()
                     if (m.get("method") or "GET") != "GET" or m.get("headers") or m.get("body") or m.get("basic_auth_user") or m.get("invert_keyword") or m["type"] == "json-query":
                         notes.append(f"{name}: has special request settings that were not imported. Please check it.")
@@ -128,7 +129,8 @@ def load(db, path, jobs=True):
                 new = forms.save_monitor(db, values)
                 checks, days, outages = history(source, m, every, kind == "push", tz)
                 con.executemany("INSERT INTO checks VALUES (?, ?, ?, ?, ?)", [(new, *c) for c in checks if c[0] >= recent])
-                con.executemany("INSERT INTO uptime VALUES (?, ?, ?, ?, ?, ?)", [(new, day, *v) for day, v in days.items()])
+                con.executemany("INSERT INTO uptime (monitor_id, day, up_s, down_s, checks, failed) VALUES (?, ?, ?, ?, ?, ?)", [(new, day, *v) for day, v in days.items()])
+                results.rebuild(db, con, new)
                 con.executemany("INSERT INTO outages (monitor_id, started, ended, reason) VALUES (?, ?, ?, ?)", [(new, *o) for o in outages])
                 added += 1
     except sqlite3.OperationalError as e:

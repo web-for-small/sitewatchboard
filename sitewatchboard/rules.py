@@ -120,7 +120,7 @@ def core_waiting(n, limit, now, before):
 
 
 def mail_gap(key, text):
-    return lambda now, before: text if get(now, "mail", "mx") and not get(now, "mail", key) else None
+    return lambda now, before: text if get(now, "mail", "mx") and key in now["mail"] and not now["mail"][key] else None
 
 
 SSL, DOMAIN = "SSL certificate expires in {n} days", "Domain name expires in {n} days"

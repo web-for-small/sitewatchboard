@@ -15,7 +15,17 @@
 {% if has_psi %}{{ ui.check("forget_psi", "Remove the stored key", false) }}{% endif %}
 {{ ui.field("watchdog_url", "Outside watchdog address", val("watchdog_url"), hint="Called every 5 minutes. A free service such as healthchecks.io can then warn you if this monitor itself stops.") }}
 {{ ui.check("require_two_step", "Everybody must use two-step login", form.require_two_step if form else setting("require_two_step"), "People without it are asked to set it up before they see anything.") }}
+<fieldset id="keep"><legend>How long results are kept</legend>
+<p>Every single check is stored first. Later only averages stay, which need far less space. Shorter times delete older data for good.</p>
+<div class="pair">{{ ui.field("keep_checks", "Every single check (days)", val("keep_checks"), "number", required=true, extra='min="2" max="400"') }}
+{{ ui.field("keep_hours", "Averages per hour (days)", val("keep_hours"), "number", required=true, extra='min="2" max="3650"') }}</div>
+{{ ui.field("keep_days", "Averages per day and daily health checks (days)", val("keep_days") if val("keep_days")|string != "0" else 400, "number", hint="After that, one average per month stays for good.", required=true, extra='min="62" max="3650"') }}
+{{ ui.check("keep_forever", "Keep the days for good", form.keep_forever if form else not setting("keep_days")) }}
+<p class="quiet">Now stored: {{ "{:,}".format(stored) }} single checks. The database has {{ "%.1f"|format(size) }} MB.</p></fieldset>
 <div class="actions"><button class="btn primary">Save</button></div></form>
+
+<h2 id="measured">What is measured</h2>
+<p><a class="btn" href="{{ url_for('measurements') }}">Choose measurements</a></p>
 
 <h2 id="groups">Groups</h2>
 {% for g in groups %}<div class="group"><form method="post" action="{{ url_for('groups') }}" class="inline">{{ ui.csrf_field() }}<input type="hidden" name="id" value="{{ g.id }}"><input name="name" value="{{ g.name }}" aria-label="Group name" required maxlength="60"><button class="btn" name="action" value="rename">Rename</button><button class="btn" name="action" value="up" aria-label="Move up"{{ " disabled" if loop.first }}>↑</button><button class="btn" name="action" value="down" aria-label="Move down"{{ " disabled" if loop.last }}>↓</button><button class="btn danger" name="action" value="delete">Delete</button></form><small>{{ g.used }} website{{ "s" if g.used != 1 }}</small></div>{% endfor %}

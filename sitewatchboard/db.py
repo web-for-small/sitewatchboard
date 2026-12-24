@@ -86,12 +86,25 @@ MIGRATIONS = [
     UPDATE monitors SET acks = replace(replace(replace(replace(acks, '"notice:plugin_error"', '"alert:no-data"'), '"notice:ssh_error"', '"alert:no-data"'), '"notice:', '"alert:'), '"alarm:', '"alert:');
     UPDATE connections SET acks = replace(acks, '"alarm:', '"alert:');
     """,
+    # 5: averages for a long time, and a choice of what is measured (want_speed and want_mail are not used any more)
+    """
+    CREATE TABLE hourly (monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE, hour INTEGER NOT NULL, checks INTEGER NOT NULL, failed INTEGER NOT NULL,
+        timed INTEGER NOT NULL, ms_sum REAL NOT NULL, ms_min REAL, ms_max REAL, PRIMARY KEY (monitor_id, hour)) WITHOUT ROWID;
+    ALTER TABLE uptime ADD COLUMN timed INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE uptime ADD COLUMN ms_sum REAL NOT NULL DEFAULT 0;
+    ALTER TABLE uptime ADD COLUMN ms_min REAL;
+    ALTER TABLE uptime ADD COLUMN ms_max REAL;
+    CREATE TABLE monthly (monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE, month TEXT NOT NULL, up_s REAL NOT NULL, down_s REAL NOT NULL, checks INTEGER NOT NULL,
+        failed INTEGER NOT NULL, timed INTEGER NOT NULL, ms_sum REAL NOT NULL, ms_min REAL, ms_max REAL, data TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (monitor_id, month));
+    ALTER TABLE monitors ADD COLUMN skip TEXT NOT NULL DEFAULT '[]';
+    UPDATE monitors SET skip = CASE WHEN want_speed THEN CASE WHEN want_mail THEN '[]' ELSE '["spf", "dmarc"]' END ELSE CASE WHEN want_mail THEN '["speed"]' ELSE '["speed", "spf", "dmarc"]' END END WHERE kind = 'site';
+    """,
 ]
 
 DEFAULTS = {
     "board_name": "SiteWatchBoard", "timezone": "UTC", "daily_time": "06:30", "public_url": "",
     "psi_key": "", "watchdog_url": "", "fails_to_alert": 3, "reminder_hours": 6,
-    "require_two_step": 0,
+    "require_two_step": 0, "off": [], "keep_checks": 14, "keep_hours": 90, "keep_days": 400,
 }
 
 
@@ -119,6 +132,10 @@ class Database:
 
     def one(self, sql, args=()):
         return self._con().execute(sql, args).fetchone()
+
+    def each(self, sql, args=()):
+        """One row after the other, for long results."""
+        yield from self._con().execute(sql, args)
 
     @contextlib.contextmanager
     def write(self):
@@ -182,13 +199,3 @@ class Database:
 
     def day(self, ts=None):
         return dt.datetime.fromtimestamp(time.time() if ts is None else ts, self.tz()).date().isoformat()
-
-    # ---------- housekeeping ----------
-    def cleanup(self, now=None):
-        now = now or time.time()
-        with self.write() as con:
-            con.execute("DELETE FROM checks WHERE ts < ?", (now - 14 * 86400,))
-            con.execute("DELETE FROM outages WHERE ended IS NOT NULL AND ended < ?", (now - 400 * 86400,))
-            old = self.day(now - 400 * 86400)
-            con.execute("DELETE FROM uptime WHERE day < ?", (old,))
-            con.execute("DELETE FROM daily WHERE day < ?", (old,))

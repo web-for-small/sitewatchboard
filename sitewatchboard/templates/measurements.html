@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block content %}
+<p class="crumb"><a href="{{ url_for('settings') }}">← Settings</a></p>
+<h2 class="big">What is measured</h2>
+<p>This is for all websites. What you switch off is not checked, not shown and causes no alerts. You can also switch something off for one website only: open the website and choose Edit.</p>
+<p class="quiet">Whether a website is up and how fast it answers is always measured. WordPress, errors and traffic need the plugin or a hosting account.</p>
+<form method="post" class="form">{{ ui.csrf_field() }}{{ ui.measures(measures, off) }}
+<div class="actions"><button class="btn primary">Save</button></div></form>
+{% endblock %}

@@ -5,7 +5,7 @@ import re
 import secrets
 import time
 
-from . import net, rules
+from . import health, history, net, rules
 
 INTERVALS = {60: "1 minute", 120: "2 minutes", 300: "5 minutes", 600: "10 minutes", 1800: "30 minutes", 3600: "1 hour"}
 UNITS = {"minutes": 60, "hours": 3600, "days": 86400}
@@ -63,6 +63,26 @@ def address(value):
         raise FormError(str(e)) from None
 
 
+def skipped(data):
+    """Measurements that are switched off, from a form, an export or an older export."""
+    if data.get("measures"):
+        return [k for k in health.MEASURES if f"measure-{k}" not in data]
+    skip = data.get("skip")
+    skip = json.loads(skip) if isinstance(skip, str) else skip
+    if isinstance(skip, list):
+        return [k for k in health.MEASURES if k in skip]
+    return [k for k, flag in (("speed", "want_speed"), ("spf", "want_mail"), ("dmarc", "want_mail")) if flag in data and not on(data, flag)]
+
+
+def keep(data):
+    """How long results stay, in days."""
+    out = {key: number(data, key, label, *history.KEEP[key]) for key, label in (("keep_checks", "Single checks"), ("keep_hours", "Averages per hour"))}
+    out["keep_days"] = 0 if on(data, "keep_forever") else number(data, "keep_days", "Days", *history.KEEP["keep_days"])
+    if out["keep_hours"] < out["keep_checks"]:
+        raise FormError("Averages per hour must stay at least as long as the single checks.")
+    return out
+
+
 def monitor(db, data, kind, old=None):
     """Database columns for a monitor. `data` is a submitted form or an imported entry."""
     out = {"kind": kind, "name": text(data, "name", "Name", 80, required=kind != "site")}
@@ -76,7 +96,7 @@ def monitor(db, data, kind, old=None):
         out["group_id"] = int(group) if str(group or "").isdigit() and db.one("SELECT 1 FROM groups WHERE id=?", (int(group),)) else None
         out["keyword"] = text(data, "keyword", "Required text", 200, required=False)
         out["interval_s"] = number(data, "interval_s", "Check interval", 60, 3600)
-        out["want_speed"], out["want_mail"] = on(data, "want_speed"), on(data, "want_mail")
+        out["skip"] = json.dumps(skipped(data))
         out["source"] = choice(data, "source", "WordPress details", ("none", "plugin", "ssh"))
         out["secret"] = text(data, "secret", "Plugin secret", 200, required=False) or (old["secret"] if old else "")
         out["connection_id"], out["docroot"], out["logname"] = None, "", ""
@@ -216,7 +236,7 @@ def choices(data, rule_list):
 
 
 # ---------- moving to another server ----------
-SITE_KEYS = ("name", "url", "keyword", "interval_s", "want_speed", "want_mail", "source", "docroot", "logname")
+SITE_KEYS = ("name", "url", "keyword", "interval_s", "source", "docroot", "logname")
 
 
 def export(db, with_secrets):
@@ -226,7 +246,7 @@ def export(db, with_secrets):
     for m in db.all("SELECT * FROM monitors ORDER BY id"):
         item = {"kind": m["kind"], "state": m["state"], "name": m["name"], "interval_s": m["interval_s"]}
         if m["kind"] == "site":
-            item.update({k: m[k] for k in SITE_KEYS}, group=names.get(m["group_id"]), connection=hosts.get(m["connection_id"]))
+            item.update({k: m[k] for k in SITE_KEYS}, skip=json.loads(m["skip"]), group=names.get(m["group_id"]), connection=hosts.get(m["connection_id"]))
             if with_secrets and m["secret"]:
                 item["secret"] = m["secret"]
         elif m["kind"] == "port":

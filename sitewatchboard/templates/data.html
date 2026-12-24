@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block title %}{{ m.name }} · data{% endblock %}
+{% block content %}
+<p class="crumb"><a href="{{ url_for('monitor', monitor_id=m.id) }}">← {{ m.name }}</a></p>
+<h2 class="big">Data</h2>
+<div class="tabs">{% for k, label in views.items() %}<a href="{{ url_for('data', monitor_id=m.id, **dict(kept, view=k)) }}"{{ ' class="on"'|safe if k == t.view }}>{{ label }}</a>{% endfor %}</div>
+<form method="get" class="filter"><input type="hidden" name="view" value="{{ t.view }}">
+<label>From <input type="date" name="from" value="{{ kept["from"] }}"></label><label>To <input type="date" name="to" value="{{ kept["to"] }}"></label>
+{% if t.view != "health" %}<label><input type="checkbox" name="failed" value="1"{{ " checked" if kept.failed }}> Only failed</label>{% endif %}
+<button class="btn">Show</button><a class="btn" href="{{ url_for('data_csv', monitor_id=m.id, **kept) }}">Download CSV</a></form>
+<p class="quiet">{{ "{:,}".format(total) }} row{{ "s" if total != 1 }}, newest first.
+{% if t.view == "checks" %}Kept for {{ setting("keep_checks") }} days, then only as averages.{% elif t.view == "hours" %}Kept for {{ setting("keep_hours") }} days.{% elif t.view in ("days", "health") %}Kept for {{ setting("keep_days") ~ " days, then as monthly averages" if setting("keep_days") else "good" }}.{% else %}Kept for good.{% endif %}</p>
+{% if chart %}<div class="box wide charts one"><figure><figcaption>Response time in ms, these {{ rows|length }} rows</figcaption>{{ chart }}</figure></div>{% endif %}
+{% if rows %}<div class="scroll"><table class="inc data"><tr>{% for h in heads %}<th>{{ h }}</th>{% endfor %}</tr>
+{% for r in rows %}<tr{{ ' class="bad"'|safe if t.view == "checks" and r[1] == "Failed" }}>{% for v in r %}<td>{{ "-" if v is none else v }}</td>{% endfor %}</tr>{% endfor %}</table></div>
+{% if pages > 1 %}<div class="actions">{% if page > 1 %}<a class="btn" href="{{ url_for('data', monitor_id=m.id, page=page - 1, **kept) }}">Newer</a>{% endif %}<span class="quiet">Page {{ page }} of {{ pages }}</span>{% if page < pages %}<a class="btn" href="{{ url_for('data', monitor_id=m.id, page=page + 1, **kept) }}">Older</a>{% endif %}</div>{% endif %}
+{% else %}<p class="quiet">Nothing stored for this choice.</p>{% endif %}
+{% endblock %}

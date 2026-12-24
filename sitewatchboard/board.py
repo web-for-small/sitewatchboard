@@ -9,7 +9,7 @@ from markupsafe import Markup
 
 from . import acks, charts, rules
 from .engine import disk_state, duration
-from .health import get, updates_text
+from .health import get, skipped, strip, updates_text
 
 E = html.escape
 CSS = {"critical": "bad", "warning": "warn", "info": "info"}
@@ -88,8 +88,9 @@ class Board:
         labels = [(0, self.local(start, "%H:%M")), (24, self.local(start + 24 * step, "%H:%M")), (47, "now")]
         return points, band, failed, labels
 
-    def daily(self, monitor_id, limit=30):
-        return [(r["day"], json.loads(r["data"])) for r in self.db.all("SELECT day, data FROM daily WHERE monitor_id=? ORDER BY day DESC LIMIT ?", (monitor_id, limit))]
+    def daily(self, m, limit=30):
+        off = skipped(self.db, m)
+        return [(r["day"], strip(json.loads(r["data"]), off)) for r in self.db.all("SELECT day, data FROM daily WHERE monitor_id=? ORDER BY day DESC LIMIT ?", (m["id"], limit))]
 
     # ---------- messages ----------
     def seen(self, ack):
@@ -120,7 +121,7 @@ class Board:
 
     # ---------- one website ----------
     def site(self, m, detail=True):
-        history = self.daily(m["id"])
+        history = self.daily(m)
         rec = history[0][1] if history else None
         alerts = self.open_alerts(f"m{m['id']}", m)
         days, (points, band, failed, labels) = self.uptime(m["id"]), self.last24(m["id"])
@@ -166,18 +167,18 @@ class Board:
             out.append(("Errors", text, "yesterday", self.colour(alerts, "Errors and traffic"), ""))
         headers, listed, core = get(rec, "http", "sec_headers"), get(rec, "blacklist", "listed"), wp.get("core_checksums_ok")
         logins, codes = get(rec, "log", "auth", "login_posts") or 0, {a["code"][6:] for a in alerts}
-        if headers is None:
+        if headers is None and get(rec, "http", "error"):
             out.append(("Security", "-", "", "na", ""))
         else:
             level = self.colour(alerts, "Security", but=("spf", "dmarc"))
-            main = "files changed" if core is False else "blacklisted" if listed else "spam words" if "spam" in codes else f"{logins} logins" if "logins" in codes else "few headers" if headers < 3 else "OK"
-            out.append(("Security", main, f"headers {headers}/6" + (" · core ✓" if core else ""), level, f"{headers} of 6 recommended security headers are set"))
+            main = "files changed" if core is False else "blacklisted" if listed else "spam words" if "spam" in codes else f"{logins} logins" if "logins" in codes else "few headers" if headers is not None and headers < 3 else "OK"
+            out.append(("Security", main, ("" if headers is None else f"headers {headers}/6") + (" · core ✓" if core else ""), level, "" if headers is None else f"{headers} of 6 recommended security headers are set"))
         mail = rec.get("mail") or {}
-        if not mail or mail.get("error"):
+        if mail.get("error") or not ("spf" in mail or "dmarc" in mail):
             out.append(("Mail", "-", "", "na", mail.get("error") or "Not checked"))
         else:
-            missing = [n for n, bad in (("SPF", not mail["spf"]), ("DMARC", not mail["dmarc"])) if bad]
-            out.append(("Mail", " and ".join(missing) + " missing" if missing else "OK", f"DMARC {mail['dmarc']}" if mail["dmarc"] else "", self.colour(alerts, "spf", "dmarc"),
+            missing = [n for n, good in (("SPF", mail.get("spf", 1)), ("DMARC", mail.get("dmarc", 1))) if not good]
+            out.append(("Mail", " and ".join(missing) + " missing" if missing else "OK", f"DMARC {mail['dmarc']}" if mail.get("dmarc") else "", self.colour(alerts, "spf", "dmarc"),
                         "DNS records that protect the domain against fake emails"))
         tls, domain = rec.get("tls_days"), rec.get("domain_days")
         order = ["na" if tls is None else self.colour(alerts, "tls_days"), "na" if domain is None else self.colour(alerts, "domain_days")]
@@ -222,7 +223,7 @@ class Board:
         mail, black = rec.get("mail") or {}, rec.get("blacklist") or {}
         rows = [("SSL expires in", unit(rec.get("tls_days"), "days")), ("Domain", rec.get("domain") or "shared host, not checked"), ("Domain expires in", unit(rec.get("domain_days"), "days"))]
         if mail and not mail.get("error"):
-            rows += [("Mail server (MX)", yes(mail["mx"])), ("SPF", yes(mail["spf"])), ("DMARC", mail["dmarc"] or "no")]
+            rows += [("Mail server (MX)", yes(mail["mx"]))] + [("SPF", yes(mail["spf"]))] * ("spf" in mail) + [("DMARC", mail.get("dmarc") or "no")] * ("dmarc" in mail)
         rows += [("Server address", black.get("ip") or "-"), ("On a spam blacklist", ", ".join(black.get("listed") or []) or "no")]
         out.append(("Domain and mail", rows))
         return [(title, [(k, "-" if v is None else v) for k, v in rows]) for title, rows in out]

@@ -97,16 +97,16 @@ def test_actions_need_their_permission(app, person, world, db):
 
 
 def test_limited_edit_changes_only_harmless_fields(person, world, db, site):
-    db.run("UPDATE monitors SET url=?, source='ssh', connection_id=1, docroot='mine', want_speed=0 WHERE id=?", (site.url, world["mine"]))
+    db.run("UPDATE monitors SET url=?, source='ssh', connection_id=1, docroot='mine', skip='[\"speed\"]' WHERE id=?", (site.url, world["mine"]))
     b = person(monitor=[world["mine"], world["job"]], may=["edit"])
     path = f"/monitors/{world['mine']}/edit"
     page = b.text(path)
     assert "Secret-host" not in page and "docroot" not in page and 'name="url"' not in page
     before = dict(db.one("SELECT * FROM monitors WHERE id=?", (world["mine"],)))
-    b.post(path, {"name": "New name", "keyword": "Welcome", "interval_s": "600", "url": "https://evil.example", "source": "ssh", "connection_id": "1", "docroot": "other", "group_id": "1", "want_speed": "on"})
+    b.post(path, {"name": "New name", "keyword": "Welcome", "interval_s": "600", "url": "https://evil.example", "source": "ssh", "connection_id": "1", "docroot": "other", "group_id": "1", "measures": "1", "skip": "[]"})
     after = dict(db.one("SELECT * FROM monitors WHERE id=?", (world["mine"],)))
     assert (after["name"], after["keyword"], after["interval_s"]) == ("New name", "Welcome", 600)
-    for key in ("url", "source", "connection_id", "docroot", "group_id", "want_speed", "want_mail", "secret"):
+    for key in ("url", "source", "connection_id", "docroot", "group_id", "skip", "secret"):
         assert after[key] == before[key], key
     b.post(f"/monitors/{world['job']}/edit", {"name": "Job", "every": "2", "unit": "days", "token": "x"})
     job = db.one("SELECT * FROM monitors WHERE id=?", (world["job"],))

@@ -164,7 +164,7 @@ def test_core_updates():
 
 def test_collect_puts_it_together(site, monkeypatch):
     monkeypatch.setattr(health, "page_speed", lambda url, key: {"mobile": {"score": 1}})
-    m = {"url": site.url, "want_mail": 1, "want_speed": 1, "source": "none"}
+    m = {"url": site.url, "source": "none"}
     r = health.collect(m, psi_key="k")
     assert r["http"]["status"] == 200 and r["domain"] is None and r["tls_days"] is None and r["psi"]["mobile"]["score"] == 1
     assert "psi" not in health.collect(m)

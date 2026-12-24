@@ -242,20 +242,63 @@ class SSH:
             return {"error": "The server did not send cPanel usage data"}
 
 
+# ---------- what is measured ----------
+# key: (label, group, where the values are in the daily record)
+MEASURES = {
+    "tls": ("SSL certificate", "Renewals", ("tls_days",)),
+    "domain": ("Domain name", "Renewals", ("domain_days",)),
+    "spf": ("SPF record", "Mail", ("mail.spf",)),
+    "dmarc": ("DMARC record", "Mail", ("mail.dmarc",)),
+    "speed": ("Google PageSpeed", "Speed", ("psi",)),
+    "homepage": ("First byte and size of the homepage", "Speed", ("http.ttfb_ms", "http.total_ms", "http.html_kb")),
+    "headers": ("Security headers", "Security", ("http.sec_headers",)),
+    "spam": ("Spam words on the homepage", "Security", ("http.spam_words",)),
+    "blacklist": ("Spam blacklists", "Security", ("blacklist",)),
+    "files": ("Changed core files", "WordPress", ("wp.core_checksums_ok", "wp.core_modified", "wp.core_missing")),
+    "core": ("WordPress updates", "WordPress", ("wp.core_updates", "wp.core_update_type", "wp.core_update_version", "core_waiting_days")),
+    "updates": ("Plugin and theme updates", "WordPress", ("wp.plugins_to_update", "wp.themes_to_update", "updates_waiting")),
+    "php": ("PHP version", "WordPress", ("wp.php",)),
+    "plugins": ("Number of plugins", "WordPress", ("wp.plugins_active",)),
+    "users": ("Administrators, new users, open sign-up", "WordPress", ("wp.admins", "wp.new_users", "wp.registration_open")),
+    "cron": ("Overdue tasks", "WordPress", ("wp.cron_overdue",)),
+    "database": ("Database size", "WordPress", ("wp.db_mb", "wp.autoload_kb")),
+    "php_errors": ("PHP errors", "Errors and traffic", ("php_errors", "php_fatals", "php_error_groups")),
+    "5xx": ("Server errors", "Errors and traffic", ("log.http_5xx",)),
+    "traffic": ("Visits and data", "Errors and traffic", ("log.requests", "log.mb", "log.http_4xx")),
+    "logins": ("Login and sign-up attempts", "Errors and traffic", ("log.auth",)),
+}
+
+
+def skipped(db, m):
+    """What is not measured for this website: switched off for everything, or only here."""
+    return set(db.get("off")) | set(json.loads(m["skip"]))
+
+
+def strip(record, off):
+    """The record without the values that are switched off."""
+    for key in off:
+        for place in MEASURES[key][2] if key in MEASURES else ():
+            *folder, last = place.split(".")
+            part = get(record, *folder) if folder else record
+            if isinstance(part, dict):
+                part.pop(last, None)
+    return record
+
+
 # ---------- one full check ----------
-def collect(monitor, *, psi_key="", ssh=None, connection=None, yesterday=None):
+def collect(monitor, *, psi_key="", ssh=None, connection=None, yesterday=None, off=()):
     url, host = monitor["url"], net.parse_url(monitor["url"])[1]
     domain = registered_domain(host)
-    record = {"http": homepage(url), "domain": domain, "domain_days": domain_days(domain) if domain else None,
-              "tls_days": net.tls_days_left(host, net.parse_url(url)[2]) if url.startswith("https:") else None,
-              "mail": mail_records(domain) if domain and monitor["want_mail"] else {}, "blacklist": blacklist(host)}
-    if monitor["want_speed"] and psi_key:
+    record = {"http": homepage(url), "domain": domain, "domain_days": domain_days(domain) if domain and "domain" not in off else None,
+              "tls_days": net.tls_days_left(host, net.parse_url(url)[2]) if url.startswith("https:") and "tls" not in off else None,
+              "mail": mail_records(domain) if domain and not {"spf", "dmarc"} <= set(off) else {}, "blacklist": blacklist(host) if "blacklist" not in off else {}}
+    if "speed" not in off and psi_key:
         record["psi"] = page_speed(url, psi_key)
     if monitor["source"] == "plugin":
         record.update(plugin_data(url, monitor["secret"]))
     elif monitor["source"] == "ssh" and connection:
         record.update(ssh.site(connection, monitor["docroot"], monitor["logname"], yesterday))
-    return record
+    return strip(record, off)
 
 
 def _pending(record):

@@ -32,8 +32,8 @@
 <details class="more"{{ " open" if v.keyword or old }}><summary>More options</summary>
 {{ ui.field("keyword", "Text that must be on the page", v.keyword, hint="An alert comes when it is missing, for example after a hack or a database error.") }}
 {{ every() }}
-{{ ui.check("want_speed", "Measure Google PageSpeed every day", v.want_speed in (1, "on"), "" if setting("psi_key") else "Needs a free key under Settings.") }}
-{{ ui.check("want_mail", "Check the mail records of the domain", v.want_mail in (1, "on")) }}
+<input type="hidden" name="measures" value="1">
+<h4>What is measured here</h4>{{ ui.measures(measures, skip, everywhere) }}
 </details>
 {% elif kind == "port" %}
 <p>Checks that a server answers on one port, for example SSH (22) or mail (993).</p>

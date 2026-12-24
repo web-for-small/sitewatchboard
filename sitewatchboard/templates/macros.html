@@ -56,3 +56,8 @@
 </table></div>
 {% else %}<p class="quiet">No outages.</p>{% endif %}
 {% endmacro %}
+
+{% macro measures(groups, off, everywhere=()) %}
+<div class="measures">{% for name, items in groups %}<div><b>{{ name }}</b>{% for key, label in items %}{% if key in everywhere %}{% if key not in off %}<input type="hidden" name="measure-{{ key }}" value="on">{% endif %}<label class="check"><input type="checkbox" disabled> <span>{{ label }}<small>Off for all websites</small></span></label>
+{% else %}{{ check("measure-" ~ key, label, key not in off) }}{% endif %}{% endfor %}</div>{% endfor %}</div>
+{% endmacro %}

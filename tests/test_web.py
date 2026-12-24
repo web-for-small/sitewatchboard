@@ -107,9 +107,9 @@ def test_proxy_headers_only_count_when_configured(db, engine, monkeypatch):
 
 # ---------- websites ----------
 def test_add_a_website(browser, db, site):
-    page = browser.post("/monitors/new", {"url": site.url, "name": "My shop", "source": "none", "interval_s": "300", "want_mail": "on"}).get_data(as_text=True)
+    page = browser.post("/monitors/new", {"url": site.url, "name": "My shop", "source": "none", "interval_s": "300", "measures": "1", "measure-tls": "on"}).get_data(as_text=True)
     m = one(db)
-    assert "My shop answered in" in page and m["status"] == "up" and m["want_speed"] == 0 and m["want_mail"] == 1
+    assert "My shop answered in" in page and m["status"] == "up" and "tls" not in json.loads(m["skip"]) and {"dmarc", "speed"} <= set(json.loads(m["skip"]))
     assert "My shop" in browser.text("/")
     assert "already monitored as My shop" in browser.post("/monitors/new", {"url": site.url, "source": "none", "interval_s": "300"}).get_data(as_text=True)
 
@@ -289,7 +289,7 @@ def test_groups(browser, db, add):
 def test_export_and_import(browser, db, add, tmp_path, engine):
     forms.add_group(db, "Mine")
     db.run("INSERT INTO connections (name, target) VALUES ('Host', 'user@server.example.com')")
-    add(url="https://a.example", group_id=1, source="plugin", secret="s" * 40, keyword="hi", interval_s=600, want_speed=1)
+    add(url="https://a.example", group_id=1, source="plugin", secret="s" * 40, keyword="hi", interval_s=600, skip=["dmarc"])
     add(url="https://b.example", source="ssh", connection_id=1, docroot="b.example")
     add("port", name="SSH")
     job = add("push", name="Backup")
@@ -298,13 +298,13 @@ def test_export_and_import(browser, db, add, tmp_path, engine):
     plain = browser.client.post("/settings/export", data={"csrf": csrf}).get_data(as_text=True)
     full = browser.client.post("/settings/export", data={"csrf": csrf, "secrets": "on"}).get_data(as_text=True)
     assert "s" * 40 not in plain and job["token"] not in plain and "s" * 40 in full and job["token"] in full
-    before = [tuple(r) for r in db.all("SELECT kind, name, state, url, host, port, keyword, interval_s, source, want_speed, want_mail, secret, docroot, group_id, connection_id, token FROM monitors ORDER BY id")]
+    before = [tuple(r) for r in db.all("SELECT kind, name, state, url, host, port, keyword, interval_s, source, skip, secret, docroot, group_id, connection_id, token FROM monitors ORDER BY id")]
     upload = lambda text: browser.client.post("/settings/import", data={"csrf": browser.token(), "file": (io.BytesIO(text.encode()), "x.json")}, follow_redirects=True).get_data(as_text=True)
     assert "0 added, 4 already here" in upload(full)
     for table in ("monitors", "groups", "connections"):
         db.run(f"DELETE FROM {table}")
     assert "4 added, 0 already here" in upload(full)
-    after = [tuple(r) for r in db.all("SELECT kind, name, state, url, host, port, keyword, interval_s, source, want_speed, want_mail, secret, docroot, group_id, connection_id, token FROM monitors ORDER BY id")]
+    after = [tuple(r) for r in db.all("SELECT kind, name, state, url, host, port, keyword, interval_s, source, skip, secret, docroot, group_id, connection_id, token FROM monitors ORDER BY id")]
     assert before == after
     for table in ("monitors", "groups", "connections"):
         db.run(f"DELETE FROM {table}")

@@ -1,5 +1,7 @@
 # SiteWatchBoard
 
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/webforsmall)
+
 **Beta.** It works and is tested, but it is young. [What changed](CHANGELOG.md)
 
 Website monitoring you host yourself. One dashboard shows whether your websites are up, how fast they are, and what needs your attention. Your phone tells you when something breaks.
@@ -106,6 +108,14 @@ Everybody chooses under *Notifications* how to be told (phone, email or webhook)
 Click the title of a group or section to fold it. Your browser remembers that. A folded group keeps a coloured dot, so you still see when something is wrong.
 
 Press *Acknowledge* when you have seen a message. It folds away and sends no more reminders. It returns when it gets worse, when it comes back after being solved, or after some time: 30 days for information, 7 days for everything else.
+
+## What is measured and how long it is kept
+
+Under *Settings > Choose measurements* you can switch off anything you do not need, for example DMARC or spam blacklists. It is then not checked, not shown and causes no alerts. To switch something off for one website only, edit that website.
+
+Every single check is kept for 14 days, averages per hour for 90 days, and averages per day for 400 days. After that, one average per month stays for good. You can change these times under *Settings*, or keep the days for good.
+
+*All data and CSV download* on the page of a website shows the stored numbers as a table: every check with its response time, or averages per hour, day and month.
 
 ## Users
 

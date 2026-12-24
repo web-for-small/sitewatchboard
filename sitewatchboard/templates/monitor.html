@@ -24,7 +24,7 @@
 </table></div>{% endif %}
 {% else %}<div class="detail">{% if charts %}<div class="box wide charts">{% for title, svg, note in charts %}<figure><figcaption>{{ title }}</figcaption>{{ svg }}{% if note %}<small>{{ note }}</small>{% endif %}</figure>{% endfor %}</div>{% endif %}<div class="box"><h4>Now</h4>{{ ui.kv(s.rows) }}</div></div>{% endif %}
 <h2>Outages</h2>{{ ui.outage_table(outages, false) }}
-<h2>Latest {{ "reports" if m.kind == "push" else "checks" }}</h2>
+<h2>Latest {{ "reports" if m.kind == "push" else "checks" }}<span class="cnt"><a href="{{ url_for('data', monitor_id=m.id) }}">All data and CSV download</a></span></h2>
 {% if recent %}<div class="scroll"><table class="inc"><tr><th>Time</th><th>Result</th><th>Response</th><th>Message</th></tr>
 {% for r in recent %}<tr{{ ' class="bad"'|safe if not r.ok }}><td>{{ r.when }}</td><td>{{ "OK" if r.ok else "Failed" }}</td><td>{{ "%.0f ms"|format(r.ms) if r.ms is not none else "-" }}</td><td class="msg">{{ r.msg }}</td></tr>{% endfor %}</table></div>
 {% else %}<p class="quiet">Nothing yet.</p>{% endif %}

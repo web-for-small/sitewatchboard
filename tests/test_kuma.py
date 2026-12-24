@@ -44,6 +44,7 @@ def test_import(db, old):
 
 def test_history(db, old):
     kuma.load(db, old)
+    assert db.one("SELECT sum(checks) FROM hourly")[0] == db.one("SELECT count(*) FROM checks")[0] > 0
     up, down, checks, failed = db.one("SELECT up_s, down_s, checks, failed FROM uptime WHERE day > '2021' ORDER BY day")
     assert (round(up), round(down), checks, failed) == (360, 420, 10, 5)      # the long gap at the end counts for nothing
     outages = db.all("SELECT started, ended FROM outages")

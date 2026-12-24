@@ -10,7 +10,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
-from . import acks, health, net, notify, rules
+from . import acks, health, history, net, notify, rules
 
 RETRY_S = 30                    # a failed check is repeated after this many seconds
 PRIORITY = {"critical": 5, "warning": 4, "info": 2}
@@ -73,6 +73,7 @@ class Engine:
 
     # ---------- threads ----------
     def start(self):
+        history.fill(self.db)
         self.refresh_alerts()           # the built-in alerts may be different in this version
         threading.Thread(target=self._loop, args=(self.tick, 1), daemon=True, name="tick").start()
         for role in ("admin", "user"):          # a slow address of a limited user cannot hold up the administrators
@@ -127,7 +128,7 @@ class Engine:
             self._submit(self.checks, self.running, ("watchdog",), self.ping_watchdog, url)
         if now - self.last_cleanup >= 6 * 3600:
             self.last_cleanup = now
-            self.db.cleanup(now)
+            history.cleanup(self.db, now)
         self.last_tick = time.time()
 
     def healthy(self):
@@ -190,8 +191,7 @@ class Engine:
                     self._credit(con, m["id"], m["last_check"] + good, now, False)
                 elif gap <= max(2 * m["interval_s"] + 60, 300):         # longer gaps: this app was off, nobody knows
                     self._credit(con, m["id"], m["last_check"], now, bool(m["last_ok"]))
-            con.execute("""INSERT INTO uptime (monitor_id, day, checks, failed) VALUES (?, ?, 1, ?) ON CONFLICT (monitor_id, day)
-                           DO UPDATE SET checks = checks + 1, failed = failed + excluded.failed""", (m["id"], self.db.day(now), int(not ok)))
+            history.add(con, m["id"], self.db.day(now), now, ok, ms)
             con.execute("INSERT INTO checks VALUES (?, ?, ?, ?, ?)", (m["id"], now, int(ok), ms, msg[:300]))
             con.execute("UPDATE monitors SET last_check=?, last_ok=?, last_ms=?, last_msg=? WHERE id=?", (now, int(ok), ms, msg[:300], m["id"]))
             if details is not None:
@@ -287,7 +287,7 @@ class Engine:
         with self.db.write() as con:
             rule_list = rules.load(self.db)
             for m in con.execute("SELECT * FROM monitors WHERE kind='site'").fetchall():
-                last = [json.loads(r["data"]) for r in con.execute("SELECT data FROM daily WHERE monitor_id=? ORDER BY day DESC LIMIT 2", (m["id"],))]
+                last = [health.strip(json.loads(r["data"]), health.skipped(self.db, m)) for r in con.execute("SELECT data FROM daily WHERE monitor_id=? ORDER BY day DESC LIMIT 2", (m["id"],))]
                 found = rules.evaluate(rule_list, m, *(last + [None, None])[:2], json.loads(m["problems"]), now)
                 con.execute("UPDATE monitors SET problems=? WHERE id=?", (json.dumps(found), m["id"]))
             for c in con.execute("SELECT * FROM connections WHERE last_data IS NOT NULL").fetchall():
@@ -357,7 +357,7 @@ class Engine:
         connection = self.db.one("SELECT * FROM connections WHERE id=?", (m["connection_id"],)) if m["connection_id"] else None
         today = self.db.day()
         yesterday = dt.date.fromisoformat(today) - dt.timedelta(days=1)
-        record = health.collect(m, psi_key=self.db.get("psi_key"), ssh=self.ssh, connection=connection, yesterday=yesterday)
+        record = health.collect(m, psi_key=self.db.get("psi_key"), ssh=self.ssh, connection=connection, yesterday=yesterday, off=health.skipped(self.db, m))
         record["checked"] = time.time()
         record["uptime_24h"], record["resp_24h"] = self.last_24h(monitor_id)
         older = [json.loads(r["data"]) for r in self.db.all("SELECT data FROM daily WHERE monitor_id=? AND day<? ORDER BY day DESC LIMIT 60", (monitor_id, today))]
@@ -368,7 +368,7 @@ class Engine:
             if not fresh or fresh["url"] != m["url"]:
                 return
             before, rule_list = json.loads(fresh["problems"]), rules.load(self.db)
-            found = rules.evaluate(rule_list, fresh, record, older[0] if older else None, before, time.time())
+            found = rules.evaluate(rule_list, fresh, record, health.strip(older[0], health.skipped(self.db, fresh)) if older else None, before, time.time())
             con.execute("INSERT INTO daily VALUES (?, ?, ?) ON CONFLICT (monitor_id, day) DO UPDATE SET data=excluded.data", (monitor_id, today, json.dumps(record)))
             con.execute("UPDATE monitors SET problems=? WHERE id=?", (json.dumps(found), monitor_id))
             acks.keep(con, f"m{monitor_id}", {f"alert:{p[0]}" for p in found}, ("alert",))
