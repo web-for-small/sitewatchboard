@@ -2,6 +2,8 @@
 
 [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/webforsmall)
 
+SiteWatchBoard is free, with no paid version and no ads. If it saves you time or trouble, you can [buy me a coffee](https://buymeacoffee.com/webforsmall). It helps me keep it free and make it better. Thank you!
+
 **Beta.** It works and is tested, but it is young. [What changed](CHANGELOG.md)
 
 Website monitoring you host yourself. One dashboard shows whether your websites are up, how fast they are, and what needs your attention. Your phone tells you when something breaks.

@@ -4,6 +4,11 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.8.1 - 2026-12-24
+
+### Changed
+- The README says what the coffee button is for.
+
 ## 1.8.0 - 2026-12-24
 
 ### New
