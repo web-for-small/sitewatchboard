@@ -63,7 +63,9 @@ class Engine:
         self.ssh = health.SSH(os.path.join(data_dir, "ssh"))
         self.checks = ThreadPoolExecutor(10, "check")
         self.slow = ThreadPoolExecutor(3, "daily")
-        self.running, self.running_daily, self.hold = set(), set(), {}
+        # limited users have their own pool, so their addresses cannot hold up the administrators
+        self.senders = {"admin": ThreadPoolExecutor(4, "send"), "user": ThreadPoolExecutor(8, "send-user")}
+        self.running, self.running_daily, self.sending, self.hold = set(), set(), set(), {}
         self.forced = set()
         self.guard = threading.Lock()
         self.offline = False
@@ -78,13 +80,14 @@ class Engine:
         history.fill(self.db)
         self.refresh_alerts()           # the built-in alerts may be different in this version
         threading.Thread(target=self._loop, args=(self.tick, 1), daemon=True, name="tick").start()
-        for role in ("admin", "user"):          # a slow address of a limited user cannot hold up the administrators
-            threading.Thread(target=self._loop, args=(lambda role=role: notify.deliver(self.db, role=role), 2), daemon=True, name=f"notify-{role}").start()
+        threading.Thread(target=self._loop, args=(self.send_due, 2), daemon=True, name="notify").start()
 
     def stop(self):
         self.stopping.set()
         self.checks.shutdown(wait=False, cancel_futures=True)
         self.slow.shutdown(wait=False, cancel_futures=True)
+        for pool in self.senders.values():
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def _loop(self, work, pause):
         while not self.stopping.wait(pause):
@@ -114,6 +117,11 @@ class Engine:
             with self.guard:
                 busy.discard(key)
         return True
+
+    def send_due(self):
+        """One job per person: a slow address only holds up the messages of the person who chose it."""
+        for r in self.db.all("SELECT DISTINCT u.id, u.role FROM outbox o JOIN channels c ON c.id = o.channel_id JOIN users u ON u.id = c.user_id WHERE o.next_try <= ?", (time.time(),)):
+            self._submit(self.senders[r["role"]], self.sending, r["id"], notify.deliver, self.db, None, r["id"])
 
     def tick(self, now=None):
         now = now or time.time()

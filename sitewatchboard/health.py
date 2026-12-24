@@ -7,6 +7,7 @@ import re
 import shlex
 import socket
 import subprocess
+import threading
 import time
 import urllib.parse
 
@@ -165,6 +166,79 @@ def page_speed(url, key, pause=20):
     return result
 
 
+# ---------- what comes from inside a website ----------
+# A hacked website can answer anything, so every value is checked before it is used or stored.
+def _number(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 1e12 else None
+
+
+def _flag(value):
+    return value if isinstance(value, bool) else None
+
+
+def plain(text, limit=220):
+    """One line of printable text."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text[:5000]).split())[:limit]
+
+
+def _text(value):
+    return plain(value) if isinstance(value, str) else None
+
+
+def _name(value):
+    return _text(str(value) if _number(value) is not None else value)       # PHP turns a folder named 2024 into a number
+
+
+def _cell(value):
+    return _text(value) if isinstance(value, str) else _number(value)
+
+
+def _list(read, most):
+    def check(value):
+        found = [read(v) for v in value[:most]] if isinstance(value, list) else [None]
+        return None if None in found else found
+    return check
+
+
+def _group(value):
+    wrong = []
+    found = tidy(value, {"msg": _text, "n": _number, "first": _text, "last": _text, "fatal": _flag, "events": _number, "times": _list(_text, 10), "requests": _list(_text, 10)}, wrong)
+    return found if not wrong and "msg" in found and "n" in found else None
+
+
+INSIDE = {
+    "wp": {**dict.fromkeys(("core_updates", "plugin_updates", "theme_updates", "plugins_active", "admins", "db_mb", "autoload_kb", "core_modified", "core_missing", "cron_overdue", "new_users"), _number),
+           "version": _text, "php": _text, "core_update_version": _text, "core_update_type": lambda v: v if v in ("minor", "major") else None,
+           "plugins_to_update": _list(_name, 500), "themes_to_update": _list(_name, 500), "core_checksums_ok": _flag, "registration_open": _flag},
+    "log": {**dict.fromkeys(("requests", "http_5xx", "http_4xx", "mb", "wp_login_hits", "xmlrpc_hits"), _number),
+            "auth": {**dict.fromkeys(("login_posts", "login_ok", "login_blocked", "register_posts", "register_blocked", "xmlrpc_posts", "unique_ips"), _number), "top_ips": _list(_list(_cell, 2), 10)}},
+    "php_errors": _number, "php_fatals": _number, "php_error_groups": _list(_group, 10),
+}
+
+
+def tidy(data, shape, wrong):
+    """Only the known values that make sense. The names of the others are added to `wrong`."""
+    if not isinstance(data, dict):
+        wrong.append("answer")
+        return {}
+    out = {}
+    for key, read in shape.items():
+        value = data.get(key)
+        if value is None:
+            continue
+        if isinstance(read, dict):
+            out[key] = tidy(value, read, wrong) if isinstance(value, dict) else wrong.append(key) or {}
+        elif (found := read(value)) is None:
+            wrong.append(key)
+        else:
+            out[key] = found
+    return out
+
+
+def nonsense(wrong):
+    return f"values that make no sense were left out ({', '.join(wrong[:6])})"
+
+
 # ---------- inside WordPress ----------
 def plugin_data(url, secret):
     """Signed request to the SiteWatchBoard Connector plugin."""
@@ -179,17 +253,20 @@ def plugin_data(url, secret):
                 return {"plugin_error": f"The website redirects to {r.headers.get('location', '?')[:100]}. Use that address for this website."}
             data = json.loads(r.body) if r.status == 200 else None
             if isinstance(data, dict) and data.get("schema") == 1 and isinstance(data.get("wp"), dict):
-                return {k: data[k] for k in ("wp", "php_errors", "php_fatals", "php_error_groups") if k in data}
+                wrong = []
+                found = tidy(data, {k: v for k, v in INSIDE.items() if k != "log"}, wrong)
+                return {**found, "plugin_error": f"WordPress plugin: {nonsense(wrong)}"} if wrong else found
             last = "not found or wrong secret" if r.status == 404 else "too many wrong attempts" if r.status == 429 else f"HTTP {r.status}"
         except net.NetError as e:
             last = str(e)
-        except ValueError:
+        except (ValueError, RecursionError):
             last = "unexpected answer"
     return {"plugin_error": f"WordPress plugin: {last}"}
 
 
 class SSH:
     """Read-only access to a cPanel account with the key kept in the data folder."""
+    MOST = 5_000_000        # characters in one answer
 
     def __init__(self, folder):
         self.key, self.known = f"{folder}/id_ed25519", f"{folder}/known_hosts"
@@ -197,14 +274,33 @@ class SSH:
     def run(self, connection, command, timeout=300):
         host = connection["target"].split("@", 1)[1]
         net.resolve(host, connection["port"])
-        done = subprocess.run(
+        process = subprocess.Popen(
             ["ssh", "-i", self.key, "-p", str(connection["port"]), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20",
              "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self.known}", "--", connection["target"], command],
-            capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
-        if done.returncode == 255:
-            lines = [x for x in done.stderr.strip().splitlines() if x.strip()]
-            raise net.NetError("SSH: " + (lines[-1][:160] if lines else "connection failed"))
-        return done.stdout
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True, errors="replace")
+        # both are read with a limit, because a hacked server could send without end
+        errors, late = [], []
+        guard = threading.Timer(timeout, lambda: (late.append(1), process.kill()))
+        reader = threading.Thread(target=lambda: errors.append(process.stderr.read(20_000)), daemon=True)
+        guard.daemon = True
+        with process:
+            guard.start()
+            reader.start()
+            try:
+                out = process.stdout.read(self.MOST + 1)
+                if len(out) > self.MOST:
+                    raise net.NetError("SSH: the answer is too long")
+                code = process.wait()
+            finally:
+                process.kill()
+                guard.cancel()
+                reader.join(5)
+        if late:
+            raise subprocess.TimeoutExpired("ssh", timeout)
+        if code == 255:
+            lines = [x for x in "".join(errors).strip().splitlines() if x.strip()]
+            raise net.NetError("SSH: " + (plain(lines[-1], 160) if lines else "connection failed"))
+        return out
 
     def site(self, connection, docroot, logname, day):
         command = " ".join([connection["php"], "~/" + shlex.quote(connection["script"]), shlex.quote(docroot), shlex.quote(logname or "-"),
@@ -213,12 +309,14 @@ class SSH:
             data = json.loads(self.run(connection, command))
             if not isinstance(data, dict):
                 raise ValueError
-            return {k: data[k] for k in ("wp", "log", "php_errors", "php_fatals", "php_error_groups") if k in data} or {"ssh_error": "SSH: no WordPress in that folder"}
+            wrong = []
+            found = tidy(data, INSIDE, wrong)
+            return {**found, "ssh_error": f"SSH: {nonsense(wrong)}"} if wrong else found or {"ssh_error": "SSH: no WordPress in that folder"}
         except (net.NetError, OSError) as e:
             return {"ssh_error": net.describe(e)}
         except subprocess.TimeoutExpired:
             return {"ssh_error": "SSH: no answer in time"}
-        except ValueError:
+        except (ValueError, RecursionError):
             return {"ssh_error": "SSH: the script did not send data. Check the script path, PHP path and folder."}
 
     def account(self, connection):
@@ -238,7 +336,7 @@ class SSH:
             return {"error": net.describe(e)}
         except subprocess.TimeoutExpired:
             return {"error": "SSH: no answer in time"}
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
             return {"error": "The server did not send cPanel usage data"}
 
 

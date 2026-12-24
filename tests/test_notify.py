@@ -1,5 +1,8 @@
 import json
+import socket
 import socketserver
+import ssl
+import subprocess
 import threading
 import time
 
@@ -160,10 +163,10 @@ def test_limited_users_never_reach_the_private_network(db, site, add_monitor):
     db.run("UPDATE users SET all_monitors=1")
     with db.write() as con:
         queue(con, monitor=add_monitor()["id"])
-    assert notify.deliver(db, role="user") == 0 and not site.seen
+    assert notify.deliver(db, user=1) == 0 and not site.seen
     errors = [r[0] for r in db.all("SELECT last_error FROM channels WHERE id < 3")]
     assert errors == ["127.0.0.1 is on a private network."] * 2
-    assert notify.deliver(db, role="admin") == 1 and net.allow_private()
+    assert notify.deliver(db, user=2) == 1 and net.allow_private()
 
 
 def test_a_broken_channel_is_tried_once_per_round(db, monkeypatch):
@@ -175,3 +178,96 @@ def test_a_broken_channel_is_tried_once_per_round(db, monkeypatch):
         queue(con)
     notify.deliver(db)
     assert len(tried) == 1
+
+
+# ---------- mail servers that never stop answering ----------
+def drip(sock, piece=b"2"):
+    try:
+        while True:
+            sock.sendall(piece)
+            if len(piece) < 100:
+                time.sleep(0.1)
+    except OSError:
+        pass
+
+
+@pytest.fixture
+def slow_mail(tmp_path, monkeypatch):
+    """A mail server that behaves until a certain point and then talks for ever."""
+    monkeypatch.setenv("SWB_ALLOW_PRIVATE", "1")
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tmp_path / "key", "-out", tmp_path / "cert", "-days", "2", "-subj", "/CN=localhost",
+                    "-addext", "subjectAltName=DNS:localhost"], check=True, capture_output=True)
+    real = ssl.create_default_context
+    monkeypatch.setattr(notify.ssl, "create_default_context", lambda: real(cafile=str(tmp_path / "cert")))
+    servers = []
+
+    def serve(point, piece=b"2"):
+        server = socket.create_server(("127.0.0.1", 0))
+        servers.append(server)
+
+        def talk():
+            c = server.accept()[0]
+            if point == "greeting":
+                return drip(c, piece)
+            c.sendall(b"220 hello\r\n")
+            c.recv(999)
+            if point == "hello":
+                return drip(c, piece)
+            c.sendall(b"250-hello\r\n250 STARTTLS\r\n")
+            c.recv(999)
+            c.sendall(b"220 go\r\n")
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(tmp_path / "cert", tmp_path / "key")
+            return drip(tls.wrap_socket(c, server_side=True), piece)
+        threading.Thread(target=talk, daemon=True).start()
+        config = {"host": "localhost", "port": server.getsockname()[1], "security": "none" if point == "hello" else "starttls", "sender": "a@b.example", "to": "a@b.example"}
+        return {"type": "email", "config": json.dumps(config)}
+    yield serve
+    for server in servers:
+        server.close()
+
+
+@pytest.mark.parametrize("point", ["greeting", "hello", "starttls"])
+def test_a_mail_server_cannot_hold_the_line(slow_mail, point):
+    started = time.monotonic()
+    with pytest.raises(net.NetError, match="took too long"):
+        notify.send(slow_mail(point), MESSAGE, True, limit=0.7)
+    assert time.monotonic() - started < 4
+
+
+def test_a_mail_server_cannot_fill_the_memory(slow_mail):
+    with pytest.raises(Exception, match="the answer is too long"):
+        notify.send(slow_mail("greeting", b"220-more\r\n" * 5000), MESSAGE, True, limit=8)
+
+
+def test_time_limit_closes_what_it_watched(site):
+    host, port = "127.0.0.1", site.port
+    with net.time_limit(5):
+        a = net.connect(host, port, 2)
+        kept = net._limit.get().open
+        assert len(kept) == 1
+    assert not kept and net._limit.get() is None
+    a.close()
+    with pytest.raises(net.NetError, match="took too long"), net.time_limit(0.05):
+        time.sleep(0.3)
+        net.connect(host, port, 2)      # too late to start anything
+
+
+def test_a_slow_person_does_not_hold_up_the_others(db, engine, add_monitor, monkeypatch):
+    for who in ("slow", "quick"):
+        add(db, "webhook", {"url": f"http://{who}.example/"}, who=who, role="user")
+    db.run("UPDATE users SET all_monitors=1")
+    free, sent = threading.Event(), []
+    monkeypatch.setattr(notify, "send", lambda c, *a: free.wait(10) if "slow" in c["config"] else sent.append(c["config"]))
+    with db.write() as con:
+        queue(con, monitor=add_monitor()["id"])
+    try:
+        engine.send_due()
+        engine.send_due()               # the slow one is still busy and is not started twice
+        end = time.time() + 5
+        while (not sent or len(engine.sending) > 1) and time.time() < end:
+            time.sleep(0.02)
+        assert len(sent) == 1 and engine.sending == {1}
+    finally:
+        free.set()
+        engine.stop()

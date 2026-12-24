@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import stat
+import subprocess
 import time
 
 import pytest
@@ -168,3 +169,82 @@ def test_collect_puts_it_together(site, monkeypatch):
     r = health.collect(m, psi_key="k")
     assert r["http"]["status"] == 200 and r["domain"] is None and r["tls_days"] is None and r["psi"]["mobile"]["score"] == 1
     assert "psi" not in health.collect(m)
+
+
+# ---------- a hacked website that answers nonsense ----------
+GOOD = {"schema": 1, "wp": {"version": "7.0", "php": "8.4.1", "core_updates": 1, "core_update_type": "minor", "core_update_version": "7.0.1", "plugin_updates": 1, "theme_updates": 1, "plugins_to_update": ["seo"],
+                            "themes_to_update": [2024], "plugins_active": 5, "admins": 1, "db_mb": 5.5, "autoload_kb": 100, "core_modified": 0, "core_missing": 0, "core_checksums_ok": True,
+                            "cron_overdue": 0, "registration_open": False, "new_users": 0},
+        "php_errors": 2, "php_fatals": 1, "php_error_groups": [{"msg": "Oops", "n": 1, "first": "01:01:01", "last": "01:01:01", "fatal": True, "times": ["01:01:01"], "requests": [], "events": 1}]}
+JUNK = ["x", "", -1, float("inf"), float("nan"), 10 ** 400, [], {}, [[1]], {"a": 1}, True, [None], [{"msg": None}], ["x" * 5000] * 700, "\ud800", ["\ud800"], [{"msg": "\ud800", "n": 1}], 0.5]
+
+
+def answer(site, data):
+    body = data if isinstance(data, bytes) else json.dumps(data).encode()
+    site.routes["/wp-json/sitewatchboard/v1/health"] = lambda h, b: (200, {}, body)
+
+
+def test_a_normal_answer_stays_as_it_is(site):
+    answer(site, {**GOOD, "unknown": 1, "php_error_groups": [{**GOOD["php_error_groups"][0], "unknown": 1}]})
+    want = {k: v for k, v in GOOD.items() if k != "schema"}
+    assert health.plugin_data(site.url, "s" * 40) == {**want, "wp": {**GOOD["wp"], "themes_to_update": ["2024"]}}
+    log = {"requests": 9, "http_5xx": 0, "http_4xx": 1, "mb": 0.4, "wp_login_hits": 2, "xmlrpc_hits": 0, "auth": {"login_posts": 1, "login_ok": 1, "login_blocked": 0, "register_posts": 0, "register_blocked": 0,
+           "xmlrpc_posts": 0, "unique_ips": 1, "top_ips": [["192.0.2.1", 1]]}}
+    wrong = []
+    assert health.tidy({"log": log, "wp": {"core_checksums_ok": None}}, health.INSIDE, wrong) == {"log": log, "wp": {}} and not wrong
+
+
+def test_wrong_values_are_left_out_and_reported(site):
+    answer(site, {**GOOD, "wp": {**GOOD["wp"], "core_updates": "many", "version": "7.0\ud800\n<b>"}, "php_errors": [1]})
+    r = health.plugin_data(site.url, "s" * 40)
+    assert "core_updates" not in r["wp"] and "php_errors" not in r and r["wp"]["version"] == "7.0 <b>" and r["wp"]["admins"] == 1
+    assert r["plugin_error"] == "WordPress plugin: values that make no sense were left out (core_updates, php_errors)"
+    for value in (-1, 10 ** 13, True, "5"):
+        wrong = []
+        assert health.tidy({"php_errors": value}, health.INSIDE, wrong) == {} and wrong == ["php_errors"]
+    answer(site, b"[" * 200_000)
+    assert "unexpected answer" in health.plugin_data(site.url, "s" * 40)["plugin_error"]
+
+
+def test_nonsense_never_breaks_the_dashboard(site, db, engine, browser, add, monkeypatch):
+    monkeypatch.setattr(health, "blacklist", lambda host: {})
+    m = add(url=site.url, source="plugin", secret="s" * 40)["id"]
+    places = [("wp",)] + [("wp", k) for k in GOOD["wp"]] + [(k,) for k in GOOD if k.startswith("php")] + [("php_error_groups", 0, k) for k in GOOD["php_error_groups"][0]]
+    for n, junk in enumerate(JUNK):
+        # every value is replaced once by every kind of nonsense, a few places at a time
+        for part in range(4):
+            data = json.loads(json.dumps(GOOD))
+            for place in places[part::4]:
+                spot = data
+                for step in place[:-1]:
+                    spot = spot[step] if isinstance(spot, (dict, list)) and spot and (step in spot if isinstance(spot, dict) else isinstance(spot[0], dict)) else {}
+                if isinstance(spot, dict):
+                    spot[place[-1]] = json.loads(json.dumps(junk))
+            answer(site, data)
+            db.run("DELETE FROM daily")
+            engine.run_daily(m)
+            assert db.one("SELECT 1 FROM daily"), (n, part)
+            for page in ("/", f"/monitors/{m}", f"/monitors/{m}/data?view=health"):
+                assert browser.get(page).status_code == 200, (junk, part, page)
+
+
+def test_ssh_answers_have_limits(fake_ssh, monkeypatch):
+    ssh, day = health.SSH(str(fake_ssh)), dt.date(2026, 12, 9)
+    (fake_ssh / "answer").write_text(json.dumps({"wp": {"version": "7.0", "admins": "x"}, "log": {"auth": [1], "requests": 5}}))
+    r = ssh.site(CONNECTION, "example.com", "", day)
+    assert r["wp"] == {"version": "7.0"} and r["log"] == {"requests": 5, "auth": {}} and "(admins, auth)" in r["ssh_error"]
+    for broken in ('{"result": {"data": ["x"]}}', '{"result": {"data": [{"id": "disk_usage", "usage": 1e999}]}}', "[" * 200_000):
+        (fake_ssh / "account").write_text(broken + "\n@@SPLIT@@\n" + MYSQL)
+        assert "error" in ssh.account(CONNECTION)
+    monkeypatch.setattr(health.SSH, "MOST", 1000)
+    (fake_ssh / "answer").write_text("x" * 5000)
+    assert ssh.site(CONNECTION, "example.com", "", day)["ssh_error"] == "SSH: the answer is too long"
+    program = fake_ssh / "bin" / "ssh"
+    program.write_text("#!/bin/sh\nexec sleep 20\n")
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        ssh.run(CONNECTION, "x", 0.5)
+    program.write_text("#!/bin/sh\nexec yes >&2\n")
+    with pytest.raises(subprocess.TimeoutExpired):
+        ssh.run(CONNECTION, "x", 0.5)
+    assert time.monotonic() - started < 10

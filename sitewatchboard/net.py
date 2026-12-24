@@ -40,6 +40,51 @@ def public_only(on=True):
         _strict.reset(token)
 
 
+class _Limit:
+    def __init__(self):
+        self.lock, self.open, self.over = threading.Lock(), [], False
+
+    def watch(self, sock):
+        with self.lock:
+            if self.over:
+                sock.close()
+                raise NetError("Connection timed out")
+            # a copy stays valid when TLS takes over the connection and replaces the socket
+            self.open.append(sock.dup())
+        return sock
+
+    def end(self):
+        with self.lock:
+            self.over = True
+            for sock in self.open:
+                cut(sock)
+
+
+_limit = contextvars.ContextVar("limit", default=None)
+
+
+@contextlib.contextmanager
+def time_limit(seconds):
+    """Everything connected inside is cut off after this time, whatever the other side does to keep it going."""
+    limit = _Limit()
+    token, timer = _limit.set(limit), threading.Timer(seconds, limit.end)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    except Exception:
+        if limit.over:
+            raise NetError("The server took too long to answer") from None
+        raise
+    finally:
+        timer.cancel()
+        _limit.reset(token)
+        with limit.lock:
+            for sock in limit.open:
+                sock.close()
+            limit.open.clear()
+
+
 def allow_private():
     return not _strict.get() and os.environ.get("SWB_ALLOW_PRIVATE", "") in ("1", "true", "yes")
 
@@ -96,7 +141,8 @@ def connect(host, port, timeout):
             break
         try:
             # keep some time for the next address when the first one does not answer
-            return socket.create_connection((address, port), timeout=left if index == len(addresses[:4]) - 1 else max(left / 2, 1))
+            sock = socket.create_connection((address, port), timeout=left if index == len(addresses[:4]) - 1 else max(left / 2, 1))
+            return _limit.get().watch(sock) if _limit.get() else sock
         except OSError as e:
             error = e
     raise NetError(describe(error) if error else "Connection timed out")

@@ -12,6 +12,9 @@ Only the newest version gets fixes.
 - Limited users are refused every page that is not on a short list, and every website that was not shared with them.
 - Rights are read from the database on every request, so a change or a deleted user counts at once.
 - Invitation links are stored as a hash, work once and expire after 7 days.
+- Logging out ends the session on the server. A copy of the cookie is worthless after that.
+- Every value a website, a hosting account or a job sends is checked before it is stored or shown, so a hacked website cannot break the dashboard.
+- Alerts have a time limit and are sent separately for each person, so nobody can hold up the others.
 - Every form carries a token against requests from other websites. Pages run no scripts except one local file.
 - Addresses in private networks are refused, also after a redirect, unless you allow them.
 - The container runs without root rights, on a read-only file system.

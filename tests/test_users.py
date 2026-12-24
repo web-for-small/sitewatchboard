@@ -265,3 +265,65 @@ def test_sessions_end(app, browser, db, monkeypatch):
 def test_no_second_setup(app, browser, db, engine):
     late = Browser(create_app(db, engine, CODE))
     assert late.get("/setup").location == "/"
+
+
+# ---------- logging out ----------
+def copy_of(app, b):
+    """Somebody else with the same cookie."""
+    c = Browser(app)
+    c.client.set_cookie("sitewatchboard", b.client.get_cookie("sitewatchboard").value)
+    return c
+
+
+def test_a_copied_cookie_ends_with_the_logout(app, browser, person, db):
+    phone, thief = Browser(app), copy_of(app, browser)
+    phone.post("/login", {"username": "anna", "password": "correct horse"})
+    assert thief.get("/").status_code == phone.get("/").status_code == 200
+    browser.post("/logout")
+    assert thief.get("/").status_code == 302 and "Log in" in thief.text("/login")
+    assert phone.get("/").status_code == 200                                    # other devices stay logged in
+    browser.post("/login", {"username": "anna", "password": "correct horse"})
+    assert browser.get("/").status_code == 200 and thief.get("/").status_code == 302
+    db.run("UPDATE ended_sessions SET until=1")
+    phone.post("/logout")
+    assert len(db.all("SELECT 1 FROM ended_sessions")) == 1                      # old entries are removed
+
+
+def test_logins_from_before_the_update_can_also_be_ended(app, browser):
+    with browser.client.session_transaction() as s:
+        del s["id"]
+    thief = copy_of(app, browser)
+    assert thief.get("/").status_code == 200
+    browser.post("/logout")
+    assert thief.get("/").status_code == 302
+
+
+# ---------- odd characters ----------
+def test_odd_characters_are_refused_and_not_an_error(app, browser, person, world):
+    stranger = Browser(app)
+    stranger.token()
+    for token in ("é", "\u0663", "\x00", "", "x" * 9000):
+        for b, path in ((stranger, "/login"), (browser, "/account/password")):
+            r = b.client.post(path, data={"csrf": token}, follow_redirects=True)
+            assert r.status_code == 200 and "open for too long" in r.get_data(as_text=True)
+    page = browser.post("/account/two-step", {"action": "start", "current": "correct horse"}).get_data(as_text=True)
+    assert "otpauth" in page or "<svg" in page
+    assert "The code is wrong" in browser.post("/account/two-step", {"action": "confirm", "code": "\u0661\u0662\u0663\u0664\u0665\u0666"}).get_data(as_text=True)
+    assert browser.get(f"/monitors/{10 ** 20}").status_code == 404
+    for number in ("\u00b2", "9" * 5000, "9" * 30, "-1", "1.5"):
+        assert browser.post("/users/new", {"username": f"u{len(number)}{number[:1]}", "role": "user", "scope": "some", "monitor": number}).status_code == 200
+        assert browser.post("/monitors/new?kind=site", {"url": f"https://n{len(number)}.example", "interval_s": 120, "source": "ssh", "group_id": number, "connection_id": number}).status_code == 200
+
+
+def test_only_one_test_message_at_a_time(app, browser, db, monkeypatch):
+    from sitewatchboard import notify
+    browser.post("/notifications/new?type=webhook", {"name": "Hook", "url": "https://hook.example/", "severity-critical": "on"})
+    seen = []
+
+    def send(channel, message, trusted, limit):
+        seen.append(limit)
+        if len(seen) == 1:
+            assert "still running" in browser.post("/notifications/1/test").get_data(as_text=True)
+    monkeypatch.setattr(notify, "send", send)
+    assert "Test sent" in browser.post("/notifications/1/test").get_data(as_text=True) and seen == [notify.TEST_LIMIT]
+    assert "Test sent" in browser.post("/notifications/1/test").get_data(as_text=True)      # free again

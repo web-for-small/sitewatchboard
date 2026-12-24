@@ -60,6 +60,11 @@ def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def same(a, b):
+    """Compare two secrets without telling by the time how much of them is right. Any characters are allowed."""
+    return hmac.compare_digest(str(a).encode("utf-8", "replace"), str(b).encode("utf-8", "replace"))
+
+
 def totp(secret, step):
     """RFC 6238: the six digits an authenticator app shows during one 30-second step."""
     mac = hmac.new(base64.b32decode(secret), struct.pack(">Q", step), "sha1").digest()
@@ -70,7 +75,7 @@ def totp(secret, step):
 def matching_step(secret, typed, after=0, now=None):
     """The step a code belongs to, allowing for a clock that is 30 seconds off. A used step does not count again."""
     current = int((time.time() if now is None else now) // 30)
-    return next((s for s in (current, current - 1, current + 1) if s > after and hmac.compare_digest(totp(secret, s), typed)), None)
+    return next((s for s in (current, current - 1, current + 1) if s > after and same(totp(secret, s), typed)), None)
 
 
 def second_step(db, user_id, typed):
@@ -118,13 +123,17 @@ def register(app, db, attempts, codes):
     def start_session(user_id):
         session.clear()
         session.permanent = True
-        session.update(user=user_id, stamp=by_id(user_id)["stamp"], at=int(time.time()))
+        session.update(user=user_id, stamp=by_id(user_id)["stamp"], at=int(time.time()), id=secrets.token_hex(8))
         db.run("UPDATE users SET last_login=? WHERE id=?", (time.time(), user_id))
+
+    def session_id():
+        return digest(" ".join(str(session.get(key, "")) for key in ("user", "stamp", "at", "id")))      # logins from before 1.8.2 have no id
 
     def current():
         """The logged-in person, read fresh from the database on every request."""
         row = by_id(session.get("user")) if session.get("user") else None
-        if row and hmac.compare_digest(row["stamp"], str(session.get("stamp", ""))) and 0 <= time.time() - session.get("at", 0) < SESSION_DAYS * 86400:
+        if row and same(row["stamp"], session.get("stamp", "")) and 0 <= time.time() - session.get("at", 0) < SESSION_DAYS * 86400 \
+                and not db.one("SELECT 1 FROM ended_sessions WHERE id=?", (session_id(),)):
             return User(db, row)
         return None
 
@@ -185,6 +194,10 @@ def register(app, db, attempts, codes):
 
     @app.post("/logout")
     def logout():
+        """The cookie alone would stay valid, so the session is also written down as ended."""
+        with db.write() as con:
+            con.execute("DELETE FROM ended_sessions WHERE until < ?", (time.time(),))
+            con.execute("INSERT OR IGNORE INTO ended_sessions VALUES (?, ?)", (session_id(), time.time() + SESSION_DAYS * 86400))
         session.clear()
         return redirect(url_for("login"))
 
@@ -242,7 +255,7 @@ def register(app, db, attempts, codes):
         action, secret = request.form.get("action"), session.get("new_secret")
         try:
             if action == "confirm" and secret and not g.user.two_step:
-                step = matching_step(secret, re.sub(r"\D", "", request.form.get("code", ""))[:6])
+                step = matching_step(secret, re.sub(r"[^0-9]", "", request.form.get("code", ""))[:6])
                 if step:
                     return give_codes((secret, step))
                 flash("The code is wrong. Check that the clock of your phone is right and try the next code.", "bad")
@@ -276,7 +289,7 @@ def register(app, db, attempts, codes):
             picked = {r[0] for r in db.all("SELECT monitor_id FROM user_monitors WHERE user_id=?", (old["id"],))}
         if request.method == "POST":
             f = request.form
-            picked, actions = {int(i) for i in f.getlist("monitor") if i.isdigit()}, {a for a in f.getlist("may") if a in ACTIONS}
+            picked, actions = {forms.whole(i) for i in f.getlist("monitor")} - {None}, {a for a in f.getlist("may") if a in ACTIONS}
             values = {**values, "username": f.get("username", ""), "role": f.get("role"), "all_monitors": f.get("scope") == "all"}
             try:
                 name, role = forms.text(f, "username", "User name", 60), forms.choice(f, "role", "Role", ("admin", "user"))

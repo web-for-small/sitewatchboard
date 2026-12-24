@@ -4,6 +4,20 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.8.2 - 2026-12-24
+
+Corrections after a full security check. Please update if other people have a login on your dashboard, or if you read websites with the WordPress plugin or over SSH.
+
+### Security
+- A mail server that never stops talking is cut off after 60 seconds, at any point of the conversation, and cannot fill the memory. Before, a limited user could block the pages and other people's alerts with it.
+- *Send test* runs once per person at a time and gives up after 20 seconds. Everybody's alerts are sent separately, so a slow address only holds up its owner.
+- Every value a website sends from inside WordPress is checked. Before, a hacked website could send nonsense that broke the dashboard. Now such values are left out, and *No data from inside WordPress* names them.
+- Logging out ends the session on the server, so a copied cookie stops working too. Other devices stay logged in.
+- The build uses exact, fixed versions of all GitHub tools.
+
+### Fixed
+- Odd characters in a form and numbers that are too big are refused politely instead of showing an error page.
+
 ## 1.8.1 - 2026-12-24
 
 ### Changed

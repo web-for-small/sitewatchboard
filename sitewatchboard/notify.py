@@ -2,7 +2,6 @@
 import json
 import smtplib
 import ssl
-import threading
 import time
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
@@ -11,6 +10,8 @@ from . import net
 
 RETRY = (60, 120, 300, 600, 1800)       # seconds between tries, then every 30 minutes
 GIVE_UP = 24 * 3600
+LIMIT = 60                              # seconds for one message, from the connection to the last answer
+TEST_LIMIT = 20
 
 
 def wants(channel, code, severity):
@@ -60,11 +61,33 @@ def send_webhook(config, message):
         raise net.NetError(f"The webhook answered HTTP {r.status}")
 
 
+class _Answers:
+    """What the mail server says, up to a sensible amount: endless answers would fill the memory."""
+
+    def __init__(self, file):
+        self.file, self.left = file, 200_000
+
+    def readline(self, size=-1):
+        line = self.file.readline(size)
+        self.left -= len(line)
+        if self.left < 0:
+            raise OSError("the answer is too long")
+        return line
+
+    def close(self):
+        self.file.close()
+
+
 class _SMTP(smtplib.SMTP):
     """Connects to exactly the address that was checked."""
 
     def _get_socket(self, host, port, timeout):
         return net.connect(host, port, timeout)
+
+    def getreply(self):
+        if self.file is None:
+            self.file = _Answers(self.sock.makefile("rb"))
+        return super().getreply()
 
 
 class _SMTPS(smtplib.SMTP_SSL, _SMTP):
@@ -78,26 +101,19 @@ def send_email(config, message):
     mail.set_content(message["body"] + (f"\n\n{message['link']}" if message.get("link") else "") + "\n")
     host, port, security = config["host"], int(config["port"]), config.get("security", "starttls")
     context = ssl.create_default_context()
-    server = _SMTPS(host, port, timeout=20, context=context) if security == "ssl" else _SMTP(host, port, timeout=20)
-    limit = threading.Timer(60, net.cut, (server.sock,))        # a server that answers forever must not block the others
-    limit.daemon = True
-    limit.start()
-    try:
-        with server:
-            if security == "starttls":
-                server.starttls(context=context)
-            if config.get("user"):
-                server.login(config["user"], config.get("password", ""))
-            server.send_message(mail)
-    finally:
-        limit.cancel()
+    with _SMTPS(host, port, timeout=20, context=context) if security == "ssl" else _SMTP(host, port, timeout=20) as server:
+        if security == "starttls":
+            server.starttls(context=context)
+        if config.get("user"):
+            server.login(config["user"], config.get("password", ""))
+        server.send_message(mail)
 
 
 SENDERS = {"ntfy": send_ntfy, "email": send_email, "webhook": send_webhook}
 
 
-def send(channel, message, trusted):
-    with net.public_only(not trusted):
+def send(channel, message, trusted, limit=LIMIT):
+    with net.public_only(not trusted), net.time_limit(limit):
         SENDERS[channel["type"]](json.loads(channel["config"]), message)
 
 
@@ -114,10 +130,10 @@ def explain(error):
     return net.describe(error)
 
 
-def deliver(db, now=None, role=None):
-    """Send everything that is due (for people with this role). Returns the number of messages sent."""
+def deliver(db, now=None, user=None):
+    """Send everything that is due (for this person). Returns the number of messages sent."""
     now, sent, broken = now or time.time(), 0, set()
-    rows = db.all("SELECT o.*, c.type, c.config, u.role FROM outbox o JOIN channels c ON c.id = o.channel_id JOIN users u ON u.id = c.user_id WHERE o.next_try <= ? AND u.role = coalesce(?, u.role) ORDER BY o.id LIMIT 50", (now, role))
+    rows = db.all("SELECT o.*, c.type, c.config, u.role FROM outbox o JOIN channels c ON c.id = o.channel_id JOIN users u ON u.id = c.user_id WHERE o.next_try <= ? AND u.id = coalesce(?, u.id) ORDER BY o.id LIMIT 50", (now, user))
     for row in rows:
         if row["channel_id"] in broken:
             continue

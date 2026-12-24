@@ -99,6 +99,10 @@ MIGRATIONS = [
     ALTER TABLE monitors ADD COLUMN skip TEXT NOT NULL DEFAULT '[]';
     UPDATE monitors SET skip = CASE WHEN want_speed THEN CASE WHEN want_mail THEN '[]' ELSE '["spf", "dmarc"]' END ELSE CASE WHEN want_mail THEN '["speed"]' ELSE '["speed", "spf", "dmarc"]' END END WHERE kind = 'site';
     """,
+    # 6: a session ends when its owner logs out, also for a copy of the cookie
+    """
+    CREATE TABLE ended_sessions (id TEXT PRIMARY KEY, until REAL NOT NULL) WITHOUT ROWID;
+    """,
 ]
 
 DEFAULTS = {

@@ -24,7 +24,7 @@ def text(data, key, label, limit=200, required=True):
         raise FormError(f"{label} is missing.")
     if len(value) > limit:
         raise FormError(f"{label} is too long (at most {limit} characters).")
-    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+    if any(ord(c) < 32 or ord(c) == 127 or 0xD800 <= ord(c) < 0xE000 for c in value):
         raise FormError(f"{label} contains characters that are not allowed.")
     return value
 
@@ -37,6 +37,11 @@ def number(data, key, label, low, high):
     if not low <= value <= high:
         raise FormError(f"{label} must be between {low} and {high}.")
     return value
+
+
+def whole(value):
+    """The number of a row, or None for anything else."""
+    return int(value) if re.fullmatch(r"[0-9]{1,15}", str(value or "")) else None
 
 
 def choice(data, key, label, allowed):
@@ -92,8 +97,8 @@ def monitor(db, data, kind, old=None):
         twin = db.one("SELECT id, name, state FROM monitors WHERE url=? AND id != ?", (out["url"], old["id"] if old else 0))
         if twin:
             raise FormError(f"This address is already monitored as {twin['name']}" + (" (in the archive)." if twin["state"] == "archived" else "."))
-        group = data.get("group_id")
-        out["group_id"] = int(group) if str(group or "").isdigit() and db.one("SELECT 1 FROM groups WHERE id=?", (int(group),)) else None
+        group = whole(data.get("group_id"))
+        out["group_id"] = group if db.one("SELECT 1 FROM groups WHERE id=?", (group,)) else None
         out["keyword"] = text(data, "keyword", "Required text", 200, required=False)
         out["interval_s"] = number(data, "interval_s", "Check interval", 60, 3600)
         out["skip"] = json.dumps(skipped(data))
@@ -103,10 +108,10 @@ def monitor(db, data, kind, old=None):
         if out["source"] == "plugin" and len(out["secret"]) < 32:
             raise FormError("Paste the secret from the WordPress plugin (Settings > SiteWatchBoard). It has at least 32 characters.")
         if out["source"] == "ssh":
-            wanted = str(data.get("connection_id") or "")
-            if not wanted.isdigit() or not db.one("SELECT 1 FROM connections WHERE id=?", (int(wanted),)):
+            wanted = whole(data.get("connection_id"))
+            if not db.one("SELECT 1 FROM connections WHERE id=?", (wanted,)):
                 raise FormError("Choose the hosting account for this website, or add one under Hosting first.")
-            out["connection_id"] = int(wanted)
+            out["connection_id"] = wanted
             out["docroot"] = folder(text(data, "docroot", "Website folder"), "Website folder")
             out["logname"] = folder(text(data, "logname", "Log name", required=False), "Log name")
         if out["source"] != "plugin":
@@ -219,7 +224,7 @@ def rule(db, data, old=None):
     if scope and where != "account":
         kind, number = scope[0], scope[1:]
         table = {"g": "groups", "m": "monitors"}.get(kind)
-        row = db.one(f"SELECT * FROM {table} WHERE id=?", (number,)) if table and number.isdigit() else None
+        row = db.one(f"SELECT * FROM {table} WHERE id=?", (whole(number),)) if table else None
         if not row or (kind == "g" and where != "site") or (kind == "m" and rules.KINDS[row["kind"]] != where):
             raise FormError("Choose where this alert applies.")
         out["group_id" if kind == "g" else "monitor_id"] = row["id"]

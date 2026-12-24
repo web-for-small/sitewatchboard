@@ -1,7 +1,6 @@
 """The pages, the login and the report address."""
 import csv
 import datetime as dt
-import hmac
 import io
 import ipaddress
 import json
@@ -15,6 +14,7 @@ import zoneinfo
 
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from flask.sessions import SecureCookieSessionInterface
+from werkzeug.exceptions import NotFound
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from . import __version__, accounts, acks, charts, forms, health, history, net, notify, rules
@@ -120,7 +120,7 @@ def create_app(db, engine, setup_code=None):
             return redirect(url_for("login"))
         if g.user and not g.user.admin and name not in accounts.LIMITED:
             abort(404)
-        if request.method == "POST" and not hmac.compare_digest(str(session.get("csrf", "-")), request.form.get("csrf", "")):
+        if request.method == "POST" and not accounts.same(session.get("csrf", "-"), request.form.get("csrf", "")):
             flash("The page was open for too long. Please try again.", "bad")
             return redirect(request.path if name in OPEN_PAGES else url_for("index"))
         if g.user and not g.user.two_step and name not in accounts.WITHOUT_TWO_STEP and db.get("require_two_step"):
@@ -160,6 +160,11 @@ def create_app(db, engine, setup_code=None):
             return {"ok": False, "msg": text}, getattr(error, "code", 500)
         return render_template("message.html", title="Problem", text=text), getattr(error, "code", 500) or 500
 
+    @app.errorhandler(OverflowError)
+    def too_big(error):
+        """A row number in the address that is too big for the database: there is no such row."""
+        return problem(NotFound())
+
     def measures():
         """[(group, [(key, label)])] of everything that can be measured."""
         out = {}
@@ -191,7 +196,7 @@ def create_app(db, engine, setup_code=None):
                 if not attempts.take():
                     raise forms.FormError("Too many wrong codes. Wait 15 minutes.")
                 typed = re.sub(r"[^A-Z0-9]", "", f.get("code", "").upper())
-                if not app.setup_code or not hmac.compare_digest(typed, app.setup_code.replace("-", "")):
+                if not app.setup_code or not accounts.same(typed, app.setup_code.replace("-", "")):
                     raise forms.FormError("The setup code is wrong. It is in the log of the app: docker compose logs app")
                 attempts.give_back()
                 name, password = forms.text(f, "username", "User name", 60), accounts.hashed(f.get("password", ""), f.get("repeat", ""))
@@ -390,7 +395,10 @@ def create_app(db, engine, setup_code=None):
             return {"ok": False, "msg": "Too many wrong addresses"}, 429
         data = request.args.to_dict()
         if request.method == "POST":
-            body = request.get_json(silent=True) if request.is_json else request.form.to_dict()
+            try:
+                body = request.get_json(silent=True) if request.is_json else request.form.to_dict()
+            except RecursionError:
+                body = None
             if not isinstance(body, dict):
                 return {"ok": False, "msg": "Send a JSON object"}, 400
             data.update(body)
@@ -406,8 +414,8 @@ def create_app(db, engine, setup_code=None):
         if details is not None:
             if not isinstance(details, dict):
                 return {"ok": False, "msg": "details must be an object"}, 400
-            details = {str(k)[:40]: str(v)[:200] for k, v in list(details.items())[:12]}
-        if not engine.report(token, status == "up", str(data.get("msg") or "")[:300], ms, details):
+            details = {health.plain(str(k), 40): health.plain(str(v), 200) for k, v in list(details.items())[:12]}
+        if not engine.report(token, status == "up", health.plain(str(data.get("msg") or ""), 300), ms, details):
             reports.take()
             return {"ok": False, "msg": "Unknown address"}, 404
         return {"ok": True}
@@ -537,22 +545,37 @@ def create_app(db, engine, setup_code=None):
         c = find_channel(channel_id)
         return channel_form(c["type"], c)
 
+    testing, testing_lock = set(), threading.Lock()
+
+    def start_test(user_id):
+        """A test keeps one of the few threads for pages busy, so there is one per person and never more than three."""
+        with testing_lock:
+            if user_id in testing or len(testing) >= 3:
+                return False
+            testing.add(user_id)
+            return True
+
     @app.post("/notifications/<int:channel_id>/<action>")
     def channel_action(channel_id, action):
         c = find_channel(channel_id)
-        if action == "test" and not tests.take(f"test{g.user.id}"):
+        if action == "test" and not start_test(g.user.id):
+            flash("Another test is still running. Try again in a moment.", "bad")
+        elif action == "test" and not tests.take(f"test{g.user.id}"):
+            testing.discard(g.user.id)
             flash("That were many tests. Wait 15 minutes.", "bad")
         elif action == "test":
             message = {"event": "test", "severity": "info", "title": f"Test from {db.get('board_name')}", "body": "Alerts work.", "priority": 3, "monitor": "", "url": "", "link": db.get("public_url") or "",
                        "time": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
             try:
-                notify.send(c, message, g.user.admin)
+                notify.send(c, message, g.user.admin, notify.TEST_LIMIT)
                 db.run("UPDATE channels SET last_ok=?, last_error='' WHERE id=?", (time.time(), c["id"]))
                 flash("Test sent. Check that it arrived.", "ok")
             except Exception as e:
                 error = notify.explain(e)
                 db.run("UPDATE channels SET last_error=? WHERE id=?", (error, c["id"]))
                 flash(f"The test failed: {error}", "bad")
+            finally:
+                testing.discard(g.user.id)
         elif action == "toggle":
             with db.write() as con:
                 con.execute("UPDATE channels SET enabled = NOT enabled, last_error='' WHERE id=?", (c["id"],))
