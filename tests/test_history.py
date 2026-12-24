@@ -187,7 +187,7 @@ def test_every_value_can_be_switched_off():
             "wp": {"core_updates": 1, "core_update_type": "major", "core_update_version": "8", "plugins_to_update": ["a"], "themes_to_update": [], "php": "8.0", "plugins_active": 1, "admins": 1, "new_users": 1, "registration_open": True, "cron_overdue": 1, "db_mb": 1, "autoload_kb": 1,
                    "core_checksums_ok": False, "core_modified": 1, "core_missing": 1, "logins_failed": 1, "logins_ok": 1, "mails_failed": 1, "uploads_php": 1, "folder_mb": 1, "plugins_verified": 1, "plugins_changed": ["a"],
                    "plugins_closed": ["a"], "plugins_old": ["a"], "suspicious_files": ["a"], "search_hidden": True, "errors_shown": True},
-            "log": {"http_5xx": 1, "http_4xx": 1, "requests": 1, "mb": 1, "auth": {"login_posts": 1, "login_ok": 1, "register_posts": 1}}}
+            "log": {"http_5xx": 1, "http_4xx": 1, "requests": 1, "mb": 1, "auth": {"login_posts": 1, "login_ok": 1, "register_posts": 1, "register_blocked": 1}}}
     copy = lambda: json.loads(json.dumps(full))
     assert set(history.numbers(copy())) == set(history.VALUES)
     for key, (_, _, places) in health.MEASURES.items():

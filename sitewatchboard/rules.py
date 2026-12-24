@@ -58,6 +58,12 @@ def logins_ok(now, before):
     return seen if seen is not None else get(now, "wp", "logins_ok")
 
 
+def signups(now, before):
+    """Only the attempts that nobody stopped. Bots try all day, and a refused attempt needs no attention."""
+    tried = get(now, "log", "auth", "register_posts")
+    return None if tried is None else max(0, tried - (get(now, "log", "auth", "register_blocked") or 0))
+
+
 METRICS = {
     "uptime_24h": Metric("Uptime, last 24 hours", "%", path("uptime_24h"), "Availability"),
     "outages_7d": Metric("Outages in 7 days", "", path("outages_7d"), "Availability"),
@@ -75,7 +81,8 @@ METRICS = {
     "headers": Metric("Security headers, out of 6", "", path("http", "sec_headers"), "Security"),
     "logins": Metric("Login attempts yesterday", "", logins, "Security", True),
     "logins_ok": Metric("Successful logins yesterday", "", logins_ok, "Security", True),
-    "signups": Metric("Sign-up attempts yesterday", "", path("log", "auth", "register_posts"), "Security", True),
+    "signups": Metric("Sign-up attempts yesterday, not blocked", "", signups, "Security", True),
+    "signups_blocked": Metric("Sign-up attempts yesterday, blocked", "", path("log", "auth", "register_blocked"), "Security", True),
     "new_users": Metric("New users yesterday", "", path("wp", "new_users"), "Security", True),
     "admins": Metric("Administrators", "", path("wp", "admins"), "Security", True),
     "uploads_php": Metric("PHP files between the uploads", "", path("wp", "uploads_php"), "Security", True),
@@ -170,7 +177,7 @@ ALERTS = [
           event=lambda now, before: (lists := get(now, "blacklist", "listed")) and f"Server address is on a spam blacklist ({', '.join(lists)})"),
     Alert("logins", "Many login attempts", "info", "Security", "logins", "above", 50, "{n} login attempts yesterday"),
     Alert("signups", "Many sign-up attempts", "info", "Security", "signups", "above", 50, inside=True,
-          text=lambda n, limit, now, before: f"{n} sign-up attempts yesterday" if get(now, "wp", "registration_open") else None),
+          text=lambda n, limit, now, before: f"{n} sign-up attempts yesterday were not blocked" if get(now, "wp", "registration_open") else None),
     Alert("new-users", "Many new users", "info", "Security", "new_users", "above", 5, "{n} new users yesterday"),
     Alert("headers", "Few security headers", "info", "Security", "headers", "below", 3, "Only {n} of 6 recommended security headers are set"),
     Alert("spf", "SPF is missing", "info", "Security", event=mail_gap("spf", "SPF is missing: others can send emails in the name of this domain")),

@@ -4,6 +4,14 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.9.2 - 2026-12-24
+
+### Changed
+- The alert *Many sign-up attempts* counts only attempts that were not blocked. Bots try all day on many websites, and an attempt that the server refused needs no attention.
+
+### New
+- Blocked sign-up attempts are kept as their own value: on the page of the website, in the history and the CSV file, and you can make your own alert for them.
+
 ## 1.9.1 - 2026-12-24
 
 ### New

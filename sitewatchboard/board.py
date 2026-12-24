@@ -225,7 +225,7 @@ class Board:
         if log:
             auth = log.get("auth") or {}
             out.append(("Traffic yesterday", [("Requests", log.get("requests")), ("Data", unit(log.get("mb"), "MB")), ("4xx / 5xx", f"{log.get('http_4xx')} / {log.get('http_5xx')}"),
-                                              ("Login attempts", auth.get("login_posts")), ("Successful logins", auth.get("login_ok")), ("Sign-up attempts", auth.get("register_posts")),
+                                              ("Login attempts", auth.get("login_posts")), ("Successful logins", auth.get("login_ok")), ("Sign-up attempts", auth.get("register_posts")), ("Blocked sign-ups", auth.get("register_blocked")),
                                               ("Different addresses", auth.get("unique_ips"))]))
         if rec.get("php_error_groups"):
             out.append(("PHP errors yesterday", [(g["msg"], f"{g['n']}×") for g in rec["php_error_groups"]]))
