@@ -22,16 +22,30 @@
   // a link to a website row opens that row
   function openTarget() {
     var row = location.hash && document.getElementById(location.hash.slice(1));
-    if (row && row.tagName === "DETAILS") { row.open = true; row.scrollIntoView(); }
+    if (!row) { return; }
+    var folds = [row.querySelector("details.fold")], up = row;
+    while ((up = up.parentElement)) { if (up.tagName === "DETAILS") { folds.push(up); } }
+    folds.forEach(function (d) { if (d) { d.open = true; } });
+    if (row.tagName === "DETAILS") { row.open = true; }
+    row.scrollIntoView();
   }
   window.addEventListener("hashchange", openTarget);
   openTarget();
   document.querySelectorAll('.att a[href^="#"]').forEach(function (a) { a.addEventListener("click", function () { setTimeout(openTarget, 0); }); });
+  // remember which groups are folded; the server reads this cookie, so the page does not jump
+  document.querySelectorAll("details.fold > summary").forEach(function (s) {
+    s.addEventListener("click", function (e) {
+      if (e.target.closest("a, button")) { return; }
+      // the browser opens or closes it right after this click, so this one counts the other way round
+      var closed = Array.from(document.querySelectorAll("details.fold")).filter(function (d) { return d === s.parentElement ? d.open : !d.open; }).map(function (d) { return d.dataset.fold; });
+      document.cookie = "folded=" + closed.join(".") + "; path=/; max-age=31536000; samesite=lax" + (location.protocol === "https:" ? "; secure" : "");
+    });
+  });
   // keep the page fresh, but never while somebody is reading an open row
   var seconds = Number(document.body.dataset.refresh || 0);
   if (seconds) {
     setInterval(function () {
-      if (!document.hidden && !document.querySelector("details.row[open]")) {
+      if (!document.hidden && !document.querySelector("details.fold[open] details.row[open]")) {
         if (location.hash) { history.replaceState(null, "", location.pathname + location.search); }
         location.reload();
       }

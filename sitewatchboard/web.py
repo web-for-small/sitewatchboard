@@ -204,7 +204,7 @@ def create_app(db, engine, setup_code=None):
     # ---------- dashboard ----------
     @app.get("/")
     def index():
-        return render_template("board.html", b=Board(db, engine, g.user).page())
+        return render_template("board.html", b=Board(db, engine, g.user).page(), folded=set(request.cookies.get("folded", "").split(".")))
 
     @app.post("/acknowledge")
     def acknowledge():

@@ -4,6 +4,11 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.4.0 - 2026-12-24
+
+### New
+- Every group and section of the dashboard can be folded. Click its title. Your browser remembers it. A folded group still shows a coloured dot and how many of its websites have alarms or notices, and a website that is down always appears on the top.
+
 ## 1.3.0 - 2026-12-24
 
 ### New

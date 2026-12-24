@@ -338,6 +338,19 @@ def test_full_dashboard(browser, db, add, engine, channel):
     assert "Connection refused" in browser.text(f"/monitors/{m['id']}")
 
 
+def test_folded_groups(browser, db, add):
+    forms.add_group(db, "Customers")
+    add(name="Inside", group_id=1)
+    add(url="https://b.example", name="Alone")
+    db.run("UPDATE monitors SET problems='[[\"d\", \"Broken\"]]', status='up' WHERE name='Inside'")
+    fold = lambda page: {k: (bool(o), dot) for k, o, dot in re.findall(r'<details class="fold" data-fold="(\w+)"( open)?><summary><span class="dot (\w*)">', page)}
+    assert {k: v[0] for k, v in fold(browser.text("/")).items()} == {"g1": True, "g0": True, "messages": True, "servers": True, "outages": True}
+    browser.client.set_cookie("folded", 'g1.outages.<script>.g99')
+    page = browser.text("/")
+    assert fold(page)["g1"] == (False, "bad") and fold(page)["outages"][0] is False and fold(page)["g0"][0] and fold(page)["messages"] == (True, "bad")
+    assert "1 with alarms" in page and "<script>" not in page and page.count("<details") == page.count("</details>")
+
+
 def test_the_urgent_renewal_is_on_top(db, engine, add):
     from sitewatchboard.board import Board
     m = add()

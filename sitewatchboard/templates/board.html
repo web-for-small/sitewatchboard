@@ -14,8 +14,9 @@
 {% else %}
 {% if b.down %}<h2>Down now</h2>{{ ui.messages(b.down) }}{% endif %}
 <div class="tiles">{% for name, value, small, state in b.tiles %}<div class="tile"><div class="k"><span class="dot {{ state }}"></span>{{ name }}</div><div class="n">{{ value }}</div><div class="s">{{ small }}</div></div>{% endfor %}</div>
+{% macro fold(key, state="") %}<details class="fold" data-fold="{{ key }}"{{ " open" if key not in folded }}><summary><span class="dot {{ state }}"></span>{{ caller() }}</summary>{% endmacro %}
 {% for group in b.groups %}
-<h2>{{ group.name }}<span class="cnt">{{ group.note }}</span></h2>
+{% call fold(group.key, group.state) %}<h2>{{ group.name }}<span class="cnt">{{ group.note }}</span></h2>{% endcall %}
 <div class="tbl">
 {% if group.sites %}
 <div class="grid head">{% for c in ("Site", "Last 30 days", "Response", "Speed", "WordPress", "Errors", "Security", "Mail", "Renewals", "Notes") %}<div>{{ c }}</div>{% endfor %}</div>
@@ -34,21 +35,25 @@
 {% endfor %}
 {% else %}<div class="empty">No websites in this group yet.</div>{% endif %}
 </div>
+</details>
 {% endfor %}
-<h2 id="messages">Alarms and notices{% if b.messages %}<span class="cnt">{{ b.messages|length }} open, most urgent first</span>{% endif %}
-{% if b.messages|length > 1 and me.can("ack") %}{{ ui.action(url_for("acknowledge"), "Acknowledge all", "small", {"action": "all"}) }}{% endif %}</h2>
+<div id="messages">{% call fold("messages", b.messages_state) %}<h2>Alarms and notices{% if b.messages %}<span class="cnt">{{ b.messages|length }} open, most urgent first</span>{% endif %}
+{% if b.messages|length > 1 and me.can("ack") %}{{ ui.action(url_for("acknowledge"), "Acknowledge all", "small", {"action": "all"}) }}{% endif %}</h2>{% endcall %}
 {% if b.messages %}{{ ui.messages(b.messages) }}{% else %}<div class="allclear"><span class="dot ok"></span>{{ "Nothing new." if b.seen else "Nothing needs attention." }}</div>{% endif %}
 {% if b.seen %}<details class="more seen"><summary>{{ b.seen|length }} acknowledged</summary>{{ ui.messages(b.seen) }}<p class="quiet">They return when they get worse or come back after being solved.</p></details>{% endif %}
+</details></div>
 {% if me.admin or b.cards %}
-<h2>Servers and jobs{% if me.admin %}<span class="cnt"><a href="{{ url_for('monitor_new', kind='push') }}">Add backup or job</a> · <a href="{{ url_for('monitor_new', kind='port') }}">Add server port</a></span>{% endif %}</h2>
+{% call fold("servers", b.cards_state) %}<h2>Servers and jobs<span class="cnt">{{ b.cards_note }}</span>{% if me.admin %}<span class="cnt"><a href="{{ url_for('monitor_new', kind='push') }}">Add backup or job</a> · <a href="{{ url_for('monitor_new', kind='port') }}">Add server port</a></span>{% endif %}</h2>{% endcall %}
 <div class="cards">
 {% for c in b.cards %}<div class="card" id="card-{{ c.id }}"><h3><span class="dot {{ c.state }}"></span><a href="{{ url_for('monitor', monitor_id=c.id) }}">{{ c.name }}</a></h3><div class="big">{{ c.word }}</div>{{ c.strip }}{{ ui.kv(c.rows) }}</div>{% endfor %}
 {% for c in b.accounts %}<div class="card" id="account-{{ c.id }}"><h3><span class="dot {{ c.state }}"></span><a href="{{ url_for('hosting') }}">{{ c.name }}</a></h3><div class="big">{{ c.word }}</div>{{ ui.kv(c.rows) }}</div>{% endfor %}
 {% if b.me %}<div class="card"><h3><span class="dot {{ b.me.state }}"></span>This monitor</h3><div class="big">{{ b.me.word }}</div>{{ ui.kv(b.me.rows) }}</div>{% endif %}
 </div>
+</details>
 {% endif %}
-<h2>Outages<span class="cnt">last 14 days</span></h2>
+{% call fold("outages") %}<h2>Outages<span class="cnt">{{ b.outages|length or "none" }} in the last 14 days</span></h2>{% endcall %}
 {{ ui.outage_table(b.outages) }}
+</details>
 {% endif %}
 <footer>Updated {{ b.updated }}. Click a website for details. Hover a chart for exact values.<br>SiteWatchBoard {{ version }} beta</footer>
 {% endblock %}

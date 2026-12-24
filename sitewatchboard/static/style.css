@@ -135,3 +135,6 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0b0f14;border:1px so
 .qr svg{display:block;border-radius:8px;max-width:100%;height:auto}
 .btn.small{font-size:12px;padding:3px 10px}h2 .inline{margin-left:12px;text-transform:none;letter-spacing:0}a.state:hover{text-decoration:none}details.more.seen{margin-top:14px}.seen .att{opacity:.75}[id=messages]{scroll-margin-top:70px}
 .pill{white-space:nowrap}
+details.fold>summary{display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;margin:22px 0 10px}details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::before{content:"";flex:none;width:7px;height:7px;border:solid var(--mut);border-width:0 2px 2px 0;transform:rotate(45deg) translate(-2px,-2px)}details.fold:not([open])>summary::before{transform:rotate(-45deg)}
+details.fold>summary h2{margin:0}details.fold>summary:hover h2{color:var(--txt)}details.fold[open]>summary>.dot{display:none}details.fold:not([open])>summary{margin:12px 0;padding:9px 12px;background:var(--panel);border:1px solid var(--line);border-radius:10px}

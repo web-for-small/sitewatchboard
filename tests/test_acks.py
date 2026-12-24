@@ -29,7 +29,7 @@ def daily(db, engine, add, monkeypatch):
 
 def parts(page):
     """(down now, open messages, acknowledged) as text."""
-    main = re.sub(r"<[^>]+>", " ", page.split("<main")[1].replace("Down now</h2>", "@DOWN").replace('<div class="tiles">', "@TILES").replace('<h2 id="messages">', "@OPEN").replace('<details class="more seen">', "@SEEN").replace("<h2>Servers and jobs", "@END"))
+    main = re.sub(r"<[^>]+>", " ", page.split("<main")[1].replace("Down now</h2>", "@DOWN").replace('<div class="tiles">', "@TILES").replace('<div id="messages">', "@OPEN").replace('<details class="more seen">', "@SEEN").replace('data-fold="servers"', ">@END<"))
     cut = lambda a, *ends: re.split("|".join(ends), main.split(a)[1])[0] if a in main else ""
     return cut("@DOWN", "@TILES"), cut("@OPEN", "@SEEN", "@END"), cut("@SEEN", "@END")
 

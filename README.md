@@ -95,6 +95,8 @@ Notification settings and other kinds of checks are not imported. Add `--no-jobs
 
 The top of the dashboard only shows what is down right now. Everything else that needs attention is listed below the websites: **alarms**, which are also sent to you, and **notices**, which are not.
 
+Click the title of a group or section to fold it. Your browser remembers that. A folded group keeps a coloured dot, so you still see when something is wrong.
+
 Press *Acknowledge* when you have seen a message. It folds away and sends no more reminders. It returns when it gets worse, when it comes back after being solved, or after some time: 7 days for outages and alarms, 30 days for notices.
 
 ## Users

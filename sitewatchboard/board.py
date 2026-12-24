@@ -283,13 +283,14 @@ class Board:
         cards = [self.card(m) for m in monitors if m["kind"] != "site"]
         admin = not self.user or self.user.admin
         accounts = [self.account(c) for c in self.db.all("SELECT * FROM connections ORDER BY name")] if admin else []
-        groups = []
+        groups, rank = [], ("bad", "warn", "ok")
+        worst = lambda items: next((s for s in rank if any(i["state"] == s for i in items)), "na")      # shown on a folded group
         for g in [*self.db.all("SELECT * FROM groups ORDER BY position, id"), None]:
             members = [s for s in sites if s["m"]["group_id"] == (g["id"] if g else None)]
             if members or (g and sites and admin):
                 bad, warn = sum(s["state"] == "bad" for s in members), sum(s["state"] == "warn" for s in members)
                 note = " · ".join(t for t in (f"{len(members)} site{'s' if len(members) != 1 else ''}", f"{bad} with alarms" if bad else "", f"{warn} with notices" if warn else "") if t) if members else ""
-                groups.append({"name": g["name"] if g else "Other websites" if groups else "Websites", "sites": members, "note": note})
+                groups.append({"name": g["name"] if g else "Other websites" if groups else "Websites", "sites": members, "note": note, "key": f"g{g['id'] if g else 0}", "state": worst(members)})
         attention = []
         for anchor, items in (("site", sites), ("card", cards), ("account", accounts)):
             for item in items:
@@ -310,7 +311,11 @@ class Board:
                  ("Updates waiting", str(updates), "WordPress, plugins and themes", "warn" if updates else "ok"),
                  ("PageSpeed mobile", f"{round(sum(speeds) / len(speeds))}" if speeds else "-", f"average, lowest {min(speeds)}" if speeds else "not measured", "na" if not speeds else "ok" if min(speeds) >= 90 else "warn")]
         broken = [c["name"] for c in self.db.all("SELECT name FROM channels WHERE enabled=1 AND last_error != ''")] if admin else []
-        return {"groups": groups, "cards": cards, "accounts": accounts, "me": me, "tiles": tiles, "down": [a for a in attention if a["code"] == "down" and not a["seen"]],
-                "messages": [a for a in attention if a["code"] != "down" and not a["seen"]], "seen": [a for a in attention if a["seen"]], "all_messages": attention, "outages": self.outages(),
+        others = [*cards, *accounts, *([me] if me else [])]
+        messages = [a for a in attention if a["code"] != "down" and not a["seen"]]
+        wrong = sum(x["state"] == "bad" for x in others)
+        return {"groups": groups, "cards": cards, "cards_state": worst(others), "cards_note": f"{wrong} with problems" if wrong else "all OK" if worst(others) == "ok" else "",
+                "messages_state": "bad" if any(a["rank"] == 1 for a in messages) else "warn" if messages else "ok", "accounts": accounts, "me": me, "tiles": tiles, "down": [a for a in attention if a["code"] == "down" and not a["seen"]],
+                "messages": messages, "seen": [a for a in attention if a["seen"]], "all_messages": attention, "outages": self.outages(),
                 "state": "bad" if bad else "warn" if warn else "ok", "summary": f"{bad} with problems" + (f" · {warn} with notices" if warn else "") if bad else f"All OK · {warn} with notices" if warn else "Everything is OK",
                 "broken_channels": broken, "no_channels": admin and not self.db.one("SELECT 1 FROM channels WHERE enabled=1"), "updated": self.local(self.now), "empty": not monitors and not accounts}
