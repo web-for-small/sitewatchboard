@@ -5,6 +5,7 @@ address. Redirects go through the same check, so a public site cannot bounce us 
 or a cloud metadata service. SWB_ALLOW_PRIVATE=1 turns this off for home networks.
 """
 import contextlib
+import contextvars
 import http.client
 import ipaddress
 import os
@@ -26,8 +27,21 @@ class NetError(Exception):
     """A failure with a message that is safe and useful to show."""
 
 
+_strict = contextvars.ContextVar("strict", default=False)
+
+
+@contextlib.contextmanager
+def public_only(on=True):
+    """Addresses typed by limited users never reach the private network, whatever SWB_ALLOW_PRIVATE says."""
+    token = _strict.set(on)
+    try:
+        yield
+    finally:
+        _strict.reset(token)
+
+
 def allow_private():
-    return os.environ.get("SWB_ALLOW_PRIVATE", "") in ("1", "true", "yes")
+    return not _strict.get() and os.environ.get("SWB_ALLOW_PRIVATE", "") in ("1", "true", "yes")
 
 
 def is_public(address):
@@ -68,7 +82,7 @@ def resolve(host, port):
     if not allow_private():
         addresses = [a for a in addresses if is_public(a)]
         if not addresses:
-            raise NetError(f"{host} is on a private network. Set SWB_ALLOW_PRIVATE=1 to monitor private addresses.")
+            raise NetError(f"{host} is on a private network." + ("" if _strict.get() else " Set SWB_ALLOW_PRIVATE=1 to monitor private addresses."))
     return addresses
 
 
@@ -141,7 +155,7 @@ class _Connection(http.client.HTTPConnection):
         pass
 
 
-def _cut(sock):
+def cut(sock):
     with contextlib.suppress(OSError):
         sock.shutdown(socket.SHUT_RDWR)
 
@@ -180,7 +194,7 @@ def fetch(url, method="GET", headers=None, data=None, timeout=20, max_bytes=3_00
             con.sock = sock
             sock.settimeout(max(deadline - time.monotonic(), 0.1))
             # a server that sends one byte at a time would never hit the socket timeout, so cut it off
-            guard = threading.Timer(max(deadline - time.monotonic(), 0.1), _cut, (sock,))
+            guard = threading.Timer(max(deadline - time.monotonic(), 0.1), cut, (sock,))
             guard.daemon = True
             guard.start()
             con.request(method, path, body=data, headers=send)

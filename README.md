@@ -91,19 +91,27 @@ rm kuma-copy.db
 
 Notification settings and other kinds of checks are not imported. Add `--no-jobs` before the `-` to leave out push monitors.
 
-## Alarms and notices
+## Alerts
 
-The top of the dashboard only shows what is down right now. Everything else that needs attention is listed below the websites: **alarms**, which are also sent to you, and **notices**, which are not.
+The top of the dashboard only shows what is down right now. Everything else is listed below the websites, by severity:
+
+- **Critical** turns a website red: down, hacked, or about to expire.
+- **Warning** turns it amber: it needs attention soon.
+- **Info** keeps it green and is folded away.
+
+Administrators decide under *Alerts* what counts as a problem. You can change the severity and the limit of every alert, switch it off, use it for one group or website only, or make your own on any measurement.
+
+Everybody chooses under *Notifications* how to be told (phone, email or webhook) and which severities or single alerts go there. Limited users have this too, but only hear about websites they can see.
 
 Click the title of a group or section to fold it. Your browser remembers that. A folded group keeps a coloured dot, so you still see when something is wrong.
 
-Press *Acknowledge* when you have seen a message. It folds away and sends no more reminders. It returns when it gets worse, when it comes back after being solved, or after some time: 7 days for outages and alarms, 30 days for notices.
+Press *Acknowledge* when you have seen a message. It folds away and sends no more reminders. It returns when it gets worse, when it comes back after being solved, or after some time: 30 days for information, 7 days for everything else.
 
 ## Users
 
 Under *Users* you can give other people a login, for example the owner of a website.
 
-- **Limited** users see only the websites and jobs you pick. You can also let them start a check, acknowledge messages, pause, or change the name, the interval and the text that must be on the page. They never see settings, alerts, hosting accounts, secrets or other users.
+- **Limited** users see only the websites and jobs you pick. You can also let them start a check, acknowledge messages, pause, or change the name, the interval and the text that must be on the page. They never see settings, alert rules, hosting accounts, secrets or other users.
 - **Administrators** see and change everything.
 
 You get an invitation link to send to the person. They choose their own password with it. The link works once, for 7 days.
@@ -143,7 +151,6 @@ These go into `.env`. All are optional.
 - **Lost password:** `docker compose exec app python -m sitewatchboard reset-password`. Add a user name for somebody other than the first administrator. This also turns off their two-step login.
 - **Move to another server:** *Settings* has an export and import of your list. To move the history and users too, stop the app and copy the `data` volume.
 - **If this server itself dies**, it cannot tell you. Put a free check from a service such as [healthchecks.io](https://healthchecks.io) under *Settings > Outside watchdog address*.
-- All alerts go to the administrators' alert channels. Limited users do not get alerts.
 - One language (English) and no public status page for now.
 - It sends no usage data. It contacts your websites, DNS, domain registries (rdap.org and whois), two spam blacklists, your alert service, and Google if you add a key.
 

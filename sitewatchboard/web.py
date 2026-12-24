@@ -16,7 +16,7 @@ from flask import Flask, Response, abort, flash, g, redirect, render_template, r
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import __version__, accounts, acks, forms, net, notify
+from . import __version__, accounts, acks, forms, net, notify, rules
 from .board import Board
 from .engine import check_port, check_site, duration
 
@@ -98,7 +98,7 @@ def create_app(db, engine, setup_code=None):
     hops = int(os.environ.get("SWB_PROXY", "0") or 0)
     if hops:
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops, x_host=hops)
-    attempts, reports = Limiter(10, 900), Limiter(60, 60)
+    attempts, reports, tests = Limiter(10, 900), Limiter(60, 60), Limiter(10, 900)
     app.setup_code = setup_code
     current_user, start_session = accounts.register(app, db, attempts, Limiter(10, 900))
 
@@ -214,6 +214,8 @@ def create_app(db, engine, setup_code=None):
         page, f = Board(db, engine, g.user).page(), request.form
         if f.get("action") == "all":
             chosen = page["messages"]
+        elif f.get("action") == "all-info":
+            chosen = page["infos"]
         else:
             chosen = [a for a in page["all_messages"] if a["target"] == f.get("target") and a["code"] == f.get("code")]
         with db.write() as con:
@@ -221,7 +223,7 @@ def create_app(db, engine, setup_code=None):
                 if f.get("action") == "undo":
                     acks.remove(con, a["target"], a["code"])
                 elif not a["seen"]:
-                    acks.add(con, a["target"], a["code"], g.user.name)
+                    acks.add(con, a["target"], a["code"], g.user.name, a.get("days", acks.DAYS))
         if not chosen:
             flash("This message is gone already.", "ok")
         return redirect(url_for("index") + ("#messages" if f.get("code") != "down" else ""))
@@ -351,55 +353,137 @@ def create_app(db, engine, setup_code=None):
     def healthz():
         return ({"ok": True}, 200) if engine.healthy() else ({"ok": False}, 503)
 
-    # ---------- alerts ----------
+    # ---------- alerts: what is a problem ----------
+    def find_rule(code):
+        return next((r for r in rules.load(db) if r.code == code), None) or abort(404)
+
+    def matches():
+        """{code: names} of everything that has this alert at the moment."""
+        out = {}
+        for row in db.all("SELECT name, problems FROM monitors WHERE state='active' AND kind='site' UNION ALL SELECT name, problems FROM connections"):
+            for p in json.loads(row["problems"]):
+                out.setdefault(p[0], []).append(row["name"])
+        for row in db.all("SELECT name, kind FROM monitors WHERE state='active' AND status='down'"):
+            out.setdefault({"site": "down", "port": "down-port", "push": "down-job"}[row["kind"]], []).append(row["name"])
+        return out
+
     @app.get("/alerts")
     def alerts():
-        board = Board(db, engine)
-        rows = [{**dict(c), "last": board.ago(c["last_ok"]), "waiting": db.one("SELECT count(*) FROM outbox WHERE channel_id=?", (c["id"],))[0]} for c in db.all("SELECT * FROM channels ORDER BY id")]
-        return render_template("alerts.html", channels=rows)
+        names = {f"g{r['id']}": f"group {r['name']}" for r in db.all("SELECT id, name FROM groups")} | {f"m{r['id']}": r["name"] for r in db.all("SELECT id, name FROM monitors")}
+        found = rules.load(db)
+        return render_template("alerts.html", groups=[(name, [r for r in found if r.group == name]) for name in rules.GROUPS], now=matches(), severities=rules.SEVERITIES,
+                               scope=lambda r: f"only {names.get(f'g{r.group_id}' if r.group_id else f'm{r.monitor_id}')}" if r.group_id or r.monitor_id else "")
+
+    def rule_form(old=None):
+        values = {"name": old.name, "metric": old.metric, "op": old.op, "value": f"{old.limit:g}" if old.metric else "", "severity": old.severity, "enabled": old.enabled,
+                  "scope": f"g{old.group_id}" if old.group_id else f"m{old.monitor_id}" if old.monitor_id else ""} if old else {"severity": "warning", "enabled": True, "op": "above"}
+        if request.method == "POST":
+            values = {**values, "enabled": False, **request.form.to_dict()}
+            try:
+                new = forms.rule(db, request.form, old)
+                with db.write() as con:
+                    con.execute(f"INSERT INTO rules ({', '.join(new)}) VALUES ({', '.join('?' * len(new))}) ON CONFLICT (code) DO UPDATE SET {', '.join(f'{k}=excluded.{k}' for k in new if k != 'code')}", tuple(new.values()))
+                    engine.refresh_alerts()
+                found = matches().get(new["code"], [])
+                flash("Saved. " + ("The alert is off." if not new["enabled"] else f"At the moment it is open for {len(found)}: {', '.join(found[:5])}{' …' if len(found) > 5 else ''}" if found else "At the moment nothing has this alert."), "ok")
+                return redirect(url_for("alerts"))
+            except forms.FormError as e:
+                flash(str(e), "bad")
+        where = old.where if old else "site"
+        kinds = {"site": "site", "port": "port", "job": "push"}
+        return render_template("rule_form.html", old=old, v=values, severities=rules.SEVERITIES, ops=rules.OPS, metrics=rules.METRICS, topics=list(dict.fromkeys(m.group for m in rules.METRICS.values())),
+                               groups=db.all("SELECT id, name FROM groups ORDER BY position, id") if where == "site" else [], where=where,
+                               monitors=db.all("SELECT id, name FROM monitors WHERE kind=? AND state != 'archived' ORDER BY name COLLATE NOCASE", (kinds.get(where),)))
+
+    @app.route("/alerts/new", methods=["GET", "POST"])
+    def rule_new():
+        return rule_form()
+
+    @app.route("/alerts/<code>/edit", methods=["GET", "POST"])
+    def rule_edit(code):
+        return rule_form(find_rule(code))
+
+    @app.post("/alerts/<code>/reset")
+    def rule_reset(code):
+        """Back to the built-in values. An alert somebody made is deleted."""
+        old = find_rule(code)
+        with db.write() as con:
+            con.execute("DELETE FROM rules WHERE code=?", (code,))
+            engine.refresh_alerts()
+        flash(f"{old.name} was deleted." if old.own else f"{old.name} is back to normal.", "ok")
+        return redirect(url_for("alerts"))
+
+    # ---------- notifications: who hears about it, and how ----------
+    def visible_rules():
+        """The alerts this person can choose from. Alerts for other people's websites stay unknown."""
+        def ok(r):
+            if g.user.admin or not (r.own or r.where == "account"):
+                return True
+            if r.where == "account":
+                return False
+            return db.one(f"SELECT 1 FROM monitors m WHERE state != 'archived' AND id = coalesce(?, id) AND (? IS NULL OR group_id = ?){g.user.scope()}", (r.monitor_id, r.group_id, r.group_id)) is not None
+        return [r for r in rules.load(db) if r.enabled and ok(r)]
+
+    @app.get("/notifications")
+    def notifications():
+        board, rows = Board(db, engine, g.user), []
+        for c in db.all("SELECT * FROM channels WHERE user_id=? ORDER BY id", (g.user.id,)):
+            picks = list(json.loads(c["picks"]).values())
+            gets = ", ".join([rules.SEVERITIES[s].lower() for s in json.loads(c["severities"])] + [f"{picks.count(p)} {p}" for p in ("always", "never") if p in picks])
+            rows.append({**dict(c), "last": board.ago(c["last_ok"]), "gets": gets, "waiting": db.one("SELECT count(*) FROM outbox WHERE channel_id=?", (c["id"],))[0]})
+        return render_template("notifications.html", channels=rows)
 
     def channel_form(kind, old=None):
         values = {**json.loads(old["config"]), "name": old["name"]} if old else \
             {"name": {"ntfy": "My phone", "email": "Email", "webhook": "Webhook"}.get(kind, ""), "server": "https://ntfy.sh", "topic": f"board-{secrets.token_hex(8)}", "port": 587, "security": "starttls"}
+        rule_list = visible_rules()
+        severities, picks = (json.loads(old["severities"]), json.loads(old["picks"])) if old else (["critical", "warning"], {})
         if request.method == "POST" and kind:
             values.update(request.form.to_dict())
             try:
+                severities, picks = [s for s in rules.SEVERITIES if f"severity-{s}" in request.form], {k[5:]: v for k, v in request.form.items() if k.startswith("pick-")}
                 name, config = forms.channel(request.form, kind, old)
+                severities, picks = forms.choices(request.form, rule_list)
                 with db.write() as con:
                     if old:
-                        con.execute("UPDATE channels SET name=?, config=?, last_error='' WHERE id=?", (name, json.dumps(config), old["id"]))
+                        con.execute("UPDATE channels SET name=?, config=?, severities=?, picks=?, last_error='' WHERE id=?", (name, json.dumps(config), json.dumps(severities), json.dumps(picks), old["id"]))
+                    elif con.execute("SELECT count(*) FROM channels WHERE user_id=?", (g.user.id,)).fetchone()[0] >= 10:
+                        raise forms.FormError("You have 10 already. Delete one first.")
                     else:
-                        con.execute("INSERT INTO channels (type, name, config) VALUES (?, ?, ?)", (kind, name, json.dumps(config)))
+                        con.execute("INSERT INTO channels (type, name, config, severities, picks, user_id) VALUES (?, ?, ?, ?, ?, ?)", (kind, name, json.dumps(config), json.dumps(severities), json.dumps(picks), g.user.id))
                 flash("Saved. Use Send test to make sure it arrives.", "ok")
-                return redirect(url_for("alerts"))
+                return redirect(url_for("notifications"))
             except forms.FormError as e:
                 flash(str(e), "bad")
         kept = [k for k in ("token", "password", "authorization") if old and json.loads(old["config"]).get(k)]
         for k in ("token", "password", "authorization"):
             values.pop(k, None)
-        return render_template("alert_form.html", kind=kind, old=old, v=values, kept=kept, first=request.args.get("first"))
+        return render_template("alert_form.html", kind=kind, old=old, v=values, kept=kept, first=request.args.get("first"),
+                               severities=rules.SEVERITIES, chosen=severities, picks=picks, topics=[(name, [r for r in rule_list if r.group == name]) for name in rules.GROUPS])
 
-    @app.route("/alerts/new", methods=["GET", "POST"])
+    @app.route("/notifications/new", methods=["GET", "POST"])
     def channel_new():
         kind = request.args.get("type")
         return channel_form(kind) if kind in (None, "ntfy", "email", "webhook") else abort(404)
 
     def find_channel(channel_id):
-        return db.one("SELECT * FROM channels WHERE id=?", (channel_id,)) or abort(404)
+        return db.one("SELECT * FROM channels WHERE id=? AND user_id=?", (channel_id, g.user.id)) or abort(404)
 
-    @app.route("/alerts/<int:channel_id>/edit", methods=["GET", "POST"])
+    @app.route("/notifications/<int:channel_id>/edit", methods=["GET", "POST"])
     def channel_edit(channel_id):
         c = find_channel(channel_id)
         return channel_form(c["type"], c)
 
-    @app.post("/alerts/<int:channel_id>/<action>")
+    @app.post("/notifications/<int:channel_id>/<action>")
     def channel_action(channel_id, action):
         c = find_channel(channel_id)
-        if action == "test":
-            message = {"event": "test", "title": f"Test from {db.get('board_name')}", "body": "Alerts work.", "priority": 3, "monitor": "", "url": "", "link": db.get("public_url") or "",
+        if action == "test" and not tests.take(f"test{g.user.id}"):
+            flash("That were many tests. Wait 15 minutes.", "bad")
+        elif action == "test":
+            message = {"event": "test", "severity": "info", "title": f"Test from {db.get('board_name')}", "body": "Alerts work.", "priority": 3, "monitor": "", "url": "", "link": db.get("public_url") or "",
                        "time": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
             try:
-                notify.SENDERS[c["type"]](json.loads(c["config"]), message)
+                notify.send(c, message, g.user.admin)
                 db.run("UPDATE channels SET last_ok=?, last_error='' WHERE id=?", (time.time(), c["id"]))
                 flash("Test sent. Check that it arrived.", "ok")
             except Exception as e:
@@ -416,7 +500,7 @@ def create_app(db, engine, setup_code=None):
             flash(f"{c['name']} was deleted.", "ok")
         else:
             abort(404)
-        return redirect(url_for("alerts"))
+        return redirect(url_for("notifications"))
 
     # ---------- hosting accounts ----------
     @app.get("/hosting")
@@ -455,9 +539,7 @@ def create_app(db, engine, setup_code=None):
     def hosting_action(connection_id, action):
         c = db.one("SELECT * FROM connections WHERE id=?", (connection_id,)) or abort(404)
         if action == "test":
-            data = engine.ssh.account(c)
-            db.run("UPDATE connections SET last_day=?, last_data=?, problems=? WHERE id=?",
-                   (db.day(), json.dumps({**data, "checked": time.time()}), json.dumps([("account", data["error"])] if data.get("error") else []), c["id"]))
+            data = engine.run_account(c["id"], tell=False) or abort(404)
             flash(f"The connection failed: {data['error']}" if data.get("error") else "The connection works.", "bad" if data.get("error") else "ok")
         elif action == "delete":
             if db.one("SELECT 1 FROM monitors WHERE connection_id=?", (c["id"],)):
@@ -535,6 +617,8 @@ def create_app(db, engine, setup_code=None):
                     for position, group_id in enumerate(order, 1):
                         con.execute("UPDATE groups SET position=? WHERE id=?", (position, group_id))
             elif action == "delete":
+                if db.one("SELECT 1 FROM rules WHERE group_id=?", (row["id"],)):
+                    raise forms.FormError("An alert is only for this group. Change that alert first.")
                 with db.write() as con:
                     con.execute("UPDATE monitors SET group_id=NULL WHERE group_id=?", (row["id"],))
                     con.execute("DELETE FROM groups WHERE id=?", (row["id"],))

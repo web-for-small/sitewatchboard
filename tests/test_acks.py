@@ -6,7 +6,7 @@ import time
 import pytest
 from test_users import person, world  # noqa: F401
 
-from sitewatchboard import acks, engine as engine_module, health
+from sitewatchboard import acks, engine as engine_module
 
 DAY = 86400
 
@@ -42,23 +42,23 @@ def test_notice_moves_away_and_back(browser, daily):
     daily(domain_days=41)
     page = browser.text("/")
     down, messages, seen = parts(page)
-    assert not down and "domain name expires in 41 days" in messages and not seen and "1 with notices" in page
+    assert not down and "Domain name expires in 41 days" in messages and "1 for information" in messages and not seen and "Everything is OK" in page
     assert page.index('class="tiles"') < page.index('id="site-1"') < page.index('id="messages"')        # not on the top any more
-    page = ack(browser, "notice:domain")
+    page = ack(browser, "alert:domain-early")
     down, messages, seen = parts(page)
-    assert "Nothing new" in messages and "expires in 41 days" in seen and "by anna" in seen and "Everything is OK" in page and "1 acknowledged" in page
+    assert "Nothing new" in messages and "expires in 41 days" not in messages and "expires in 41 days" in seen and "by anna" in seen and "Everything is OK" in page and "1 acknowledged" in page
     assert "(acknowledged)" in browser.text("/monitors/1")
     daily(domain_days=40)                       # the same message with a new number stays away
     assert "expires in 40 days" in parts(browser.text("/"))[2]
-    assert "expires in 40 days" in parts(ack(browser, "notice:domain", action="undo"))[1]
+    assert "expires in 40 days" in parts(ack(browser, "alert:domain-early", action="undo"))[1]
 
 
 def test_it_returns_when_it_gets_worse(browser, daily, channel):
     daily(domain_days=31)
-    ack(browser, "notice:domain")
+    ack(browser, "alert:domain-early")
     daily(domain_days=29)
     assert "expires in 29 days" in parts(browser.text("/"))[1] and len(channel()) == 1
-    ack(browser, "alarm:domain")
+    ack(browser, "alert:domain")
     daily(domain_days=28)
     assert len(channel()) == 1                  # acknowledged: no daily alert
     daily(domain_days=6)
@@ -67,30 +67,30 @@ def test_it_returns_when_it_gets_worse(browser, daily, channel):
 
 def test_it_returns_after_being_solved(browser, daily, channel):
     daily(php_fatals=2)
-    assert "1 with problems" in browser.text("/")
-    assert "with problems" not in ack(browser, "alarm:fatal")
+    assert "1 with warnings" in browser.text("/")
+    assert "with warnings" not in ack(browser, "alert:fatal")
     daily(php_fatals=3)
     assert len(channel()) == 1
     daily()
-    assert channel()[-1]["title"].startswith("HEALTH OK") and not any(parts(browser.text("/"))[2:])
+    assert channel()[-1]["title"].startswith("SOLVED") and not any(parts(browser.text("/"))[2:])
     daily(php_fatals=1)
     assert "1 fatal PHP error" in parts(browser.text("/"))[1] and len(channel()) == 3
 
 
 def test_only_new_alarms_are_sent(browser, daily, channel):
     daily(php_fatals=2)
-    ack(browser, "alarm:fatal")
+    ack(browser, "alert:fatal")
     daily(php_fatals=2, tls_days=10)
     assert "SSL certificate" in channel()[-1]["body"] and "fatal" not in channel()[-1]["body"]
 
 
 def test_nothing_stays_hidden_for_good(db, browser, daily, channel, monkeypatch):
     daily(domain_days=20)
-    ack(browser, "alarm:domain")
-    entry = json.loads(db.one("SELECT acks FROM monitors")[0])["alarm:domain"]
+    ack(browser, "alert:domain")
+    entry = json.loads(db.one("SELECT acks FROM monitors")[0])["alert:domain"]
     assert round((entry["until"] - entry["at"]) / DAY) == 7
     entry["until"] = time.time() - 1
-    db.run("UPDATE monitors SET acks=?", (json.dumps({"alarm:domain": entry}),))
+    db.run("UPDATE monitors SET acks=?", (json.dumps({"alert:domain": entry}),))
     assert "expires in 20 days" in parts(browser.text("/"))[1]
     daily(domain_days=19)
     assert len(channel()) == 2
@@ -98,11 +98,11 @@ def test_nothing_stays_hidden_for_good(db, browser, daily, channel, monkeypatch)
 
 def test_missing_wordpress_data_does_not_forget(db, browser, daily):
     daily(wp={"version": "7", "plugins_to_update": ["a"]})
-    ack(browser, "notice:updates")
+    ack(browser, "alert:updates-new")
     daily(plugin_error="No answer")
-    assert "notice:updates" in db.one("SELECT acks FROM monitors")[0]
+    assert "alert:updates-new" in db.one("SELECT acks FROM monitors")[0]
     daily(wp={"version": "7"})
-    assert "notice:updates" not in db.one("SELECT acks FROM monitors")[0]
+    assert "alert:updates-new" not in db.one("SELECT acks FROM monitors")[0]
 
 
 def test_down_is_on_top_and_reminders_stop(db, engine, browser, add, channel):
@@ -125,41 +125,44 @@ def test_hosting_account(db, engine, browser, channel, monkeypatch):
     db.run("INSERT INTO connections (name, target) VALUES ('Host', 'user@server.example.com')")
     monkeypatch.setattr(engine.ssh, "account", lambda c: {"disk_gb": 9.0, "disk_pct": 91.0, "files": 5, "db_mb": 1})
     engine.run_account(1)
-    assert "1 with problems" in browser.text("/")
-    page = ack(browser, "alarm:disk", "c1")
-    assert "91.0% full" in parts(page)[2] and "with problems" not in page
+    assert "1 with warnings" in browser.text("/")
+    page = ack(browser, "alert:disk", "c1")
+    assert "91.0% full" in parts(page)[2] and "with warnings" not in page
     engine.run_account(1)
     assert len(channel()) == 1
 
 
 def test_acknowledge_all(browser, daily):
-    daily(domain_days=41, php_errors=9)
+    daily(domain_days=20, php_fatals=9, cert=1, wp={"cron_overdue": 9, "new_users": 9})
     down, messages, seen = parts(browser.post("/acknowledge", {"action": "all"}).get_data(as_text=True))
-    assert "Nothing new" in messages and "2 acknowledged" in seen
+    assert "Nothing new" in messages and "2 for information" in messages and "2 acknowledged" in seen
+    assert "4 acknowledged" in parts(browser.post("/acknowledge", {"action": "all-info"}).get_data(as_text=True))[2]
 
 
 def test_wrong_requests_change_nothing(db, browser, daily):
     daily(domain_days=41)
-    for target, code in (("m1", "alarm:domain"), ("m9", "notice:domain"), ("x1", "down"), ("", ""), ("m1", "down")):
+    for target, code in (("m1", "alert:domain"), ("m9", "alert:domain-early"), ("x1", "down"), ("", ""), ("m1", "down")):
         assert "gone already" in ack(browser, code, target)
     assert db.one("SELECT acks FROM monitors")[0] == "{}"
 
 
 def test_limited_people(db, browser, person, world):  # noqa: F811
-    db.run("UPDATE monitors SET problems='[[\"d\", \"Alarm-text\"]]', status='up' WHERE kind='site'")
+    db.run("UPDATE monitors SET problems='[[\"tls\", \"Alarm-text\", \"warning\", 1]]', status='up' WHERE kind='site'")
     looker, helper = person("looker", monitor=[world["mine"]]), person("helper", monitor=[world["mine"]], may=["ack"])
     assert ">Acknowledge<" not in looker.text("/")
-    assert looker.client.post("/acknowledge", data={"csrf": looker.token("/account"), "target": f"m{world['mine']}", "code": "alarm:d"}).status_code == 404
+    assert looker.client.post("/acknowledge", data={"csrf": looker.token("/account"), "target": f"m{world['mine']}", "code": "alert:tls"}).status_code == 404
     send = lambda **kw: helper.client.post("/acknowledge", data={"csrf": helper.token("/account"), **kw})
-    send(target=f"m{world['other']}", code="alarm:d")
-    send(target="c1", code="alarm:x")
+    send(target=f"m{world['other']}", code="alert:tls")
+    send(target="c1", code="alert:account")
     assert not db.one("SELECT 1 FROM monitors WHERE acks != '{}'") and db.one("SELECT acks FROM connections")[0] == "{}"
     send(action="all")
     assert [r["id"] for r in db.all("SELECT id FROM monitors WHERE acks != '{}'")] == [world["mine"]]
     assert "by helper" in browser.text("/") and "by helper" not in looker.text("/") and "acknowledged" in looker.text("/")
 
 
-def test_every_message_has_a_kind_with_a_time_limit():
-    bad = record(tls_days=15, domain_days=40, plugin_error="x", php_errors=9, uptime_24h=99.5, wp={"cron_overdue": 9, "new_users": 9, "plugins_to_update": ["a"]}, log={"auth": {"login_posts": 99}})
-    codes = [n[3] for n in health.notices(bad)]
-    assert len(codes) == len(set(codes)) >= 8 and set(acks.DAYS) == {"down", "alarm", "notice"}
+def test_information_stays_away_longer(db, browser, daily):
+    daily(domain_days=41, tls_days=10)
+    ack(browser, "alert:domain-early")
+    ack(browser, "alert:tls")
+    saved = json.loads(db.one("SELECT acks FROM monitors")[0])
+    assert [round((saved[c]["until"] - saved[c]["at"]) / DAY) for c in ("alert:domain-early", "alert:tls")] == [acks.DAYS_INFO, acks.DAYS] == [30, 7]

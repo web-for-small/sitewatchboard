@@ -1,4 +1,4 @@
-"""The daily health check of one website, and the rules that turn it into alarms and notices."""
+"""The daily health check of one website: what is measured. What counts as a problem is in rules.py."""
 import datetime as dt
 import hashlib
 import hmac
@@ -281,75 +281,12 @@ def add_waiting(record, older):
     record["updates_waiting"], record["core_waiting_days"] = waiting, core
 
 
-def problems(record, previous):
-    """Alarms as (code, text). The code stays the same while the text may change from day to day."""
-    out, add = [], lambda code, text: out.append((code, text))
-    wp, previous = record.get("wp") or {}, previous or {}
-    if error := get(record, "http", "error"):
-        add("unreachable", f"Not reachable: {error}")
-    now, before = get(record, "http", "spam_words"), get(previous, "http", "spam_words")
-    if now is not None and before is not None and now > before:
-        add("spam", f"Spam words on the homepage rose from {before} to {now}: possible hack")
-    if (days := record.get("tls_days")) is not None and days < 14:
-        add("tls" if days >= 7 else "tls-soon", f"SSL certificate expires in {days} days")
-    if (days := record.get("domain_days")) is not None and days < 30:
-        add("domain" if days >= 7 else "domain-soon", f"Domain name expires in {days} days")
-    if wp.get("core_checksums_ok") is False:
-        add("core-files", "WordPress core files were changed: check for a hack")
-    if (n := record.get("php_fatals") or 0) > 0:
-        add("fatal", f"{n} fatal PHP error{'s' if n != 1 else ''} yesterday")
-    if (n := get(record, "log", "http_5xx") or 0) >= 20:
-        add("5xx", f"{n} server errors (5xx) yesterday")
-    if wp.get("core_update_type") == "minor":
-        add("core-minor", f"WordPress security update {wp.get('core_update_version')} was not installed automatically")
-    if wp.get("core_update_type") == "major" and record.get("core_waiting_days", 0) >= 14:
-        add("core-major", f"WordPress update {wp.get('core_update_version')} waiting for {record['core_waiting_days']} days")
-    old = sorted(i.split(":", 1)[1] for i, days in (record.get("updates_waiting") or {}).items() if days >= 3)
-    if old:
-        add("updates", f"Updates waiting for 3 days or more: {', '.join(old)}")
-    if (pct := record.get("uptime_24h")) is not None and pct < 99:
-        add("uptime", f"Uptime was {pct}% in the last 24 hours")
-    if lists := get(record, "blacklist", "listed"):
-        add("blacklist", f"Server address is on a spam blacklist ({', '.join(lists)})")
-    now, before = get(record, "psi", "mobile", "score"), get(previous, "psi", "mobile", "score")
-    if now is not None and before is not None and before - now >= 15:
-        add("speed", f"Mobile speed score dropped from {before} to {now}")
-    return out
-
-
-def notices(record):
-    """Softer remarks as (kind, text, days until it becomes an alarm or None, code). Never sent as an alert."""
-    out, wp = [], record.get("wp") or {}
-    for key in ("plugin_error", "ssh_error"):
-        if record.get(key):
-            out.append(("Watch", record[key], None, key))
-    parts, left = [], []
+def updates_text(record):
+    """All waiting updates in a few words, or nothing."""
+    wp, parts = record.get("wp") or {}, []
     if wp.get("core_updates"):
         parts.append(f"WordPress {wp.get('core_update_version') or ''}".strip())
-        left.append(14 - record.get("core_waiting_days", 0) if wp.get("core_update_type") == "major" else 0)
     for kind in ("plugin", "theme"):
         if n := len(wp.get(f"{kind}s_to_update") or []):
             parts.append(f"{n} {kind}{'s' if n != 1 else ''}")
-    if waiting := record.get("updates_waiting"):
-        left.append(3 - max(waiting.values()))
-    if parts:
-        out.append(("Update", ", ".join(parts), max(min(left, default=0), 0), "updates"))
-    watch = lambda code, text: out.append(("Watch", text, None, code))
-    if (d := record.get("tls_days")) is not None and 14 <= d < 21:
-        watch("tls", f"SSL certificate expires in {d} days")
-    if (d := record.get("domain_days")) is not None and 30 <= d < 60:
-        watch("domain", f"domain name expires in {d} days")
-    if (n := wp.get("cron_overdue") or 0) >= 5:
-        watch("cron", f"{n} scheduled WordPress tasks overdue")
-    if (n := record.get("php_errors") or 0) >= 5:
-        watch("php", f"{n} PHP errors yesterday")
-    if (p := record.get("uptime_24h")) is not None and 99 <= p < 99.9:
-        watch("uptime", f"uptime {p}% in the last 24 hours")
-    logins, signups = get(record, "log", "auth", "login_posts") or 0, get(record, "log", "auth", "register_posts") or 0
-    if logins >= 50:
-        watch("logins", f"{logins} login attempts yesterday")
-    if wp.get("registration_open") and signups >= 50:
-        watch("signups", f"{signups} sign-up attempts yesterday")
-    if (n := wp.get("new_users") or 0) >= 5:
-        watch("new-users", f"{n} new users yesterday")
-    return out
+    return ", ".join(parts)

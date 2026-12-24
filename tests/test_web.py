@@ -10,7 +10,7 @@ from sitewatchboard import forms
 from sitewatchboard.web import create_app
 
 USER = "SELECT * FROM users"
-PAGES = ["/account", "/users", "/users/new", "/", "/monitors/new", "/monitors/new?kind=push", "/monitors/new?kind=port", "/alerts", "/alerts/new", "/alerts/new?type=ntfy", "/alerts/new?type=email", "/alerts/new?type=webhook", "/hosting", "/hosting/new", "/archive", "/settings"]
+PAGES = ["/account", "/users", "/users/new", "/", "/monitors/new", "/monitors/new?kind=push", "/monitors/new?kind=port", "/alerts", "/alerts/new", "/alerts/down/edit", "/alerts/tls/edit", "/notifications", "/notifications/new", "/notifications/new?type=ntfy", "/notifications/new?type=email", "/notifications/new?type=webhook", "/hosting", "/hosting/new", "/archive", "/settings"]
 
 
 def one(db, sql="SELECT * FROM monitors ORDER BY id DESC"):
@@ -195,33 +195,33 @@ def test_job_and_reports(app, browser, db):
 
 # ---------- alerts ----------
 def test_alert_channels(browser, db, site):
-    page = browser.text("/alerts/new?type=ntfy")
+    page = browser.text("/notifications/new?type=ntfy")
     assert re.search(r'name="topic" value="board-[0-9a-f]{16}"', page)
-    browser.post("/alerts/new?type=webhook", {"name": "Hook", "url": site.url, "authorization": "Bearer top-secret"})
+    browser.post("/notifications/new?type=webhook", {"name": "Hook", "severity-critical": "on", "url": site.url, "authorization": "Bearer top-secret"})
     c = one(db, "SELECT * FROM channels")
-    page = browser.text(f"/alerts/{c['id']}/edit")
+    page = browser.text(f"/notifications/{c['id']}/edit")
     assert "top-secret" not in page and "Leave empty to keep it" in page
-    assert "Test sent" in browser.post(f"/alerts/{c['id']}/test").get_data(as_text=True)
+    assert "Test sent" in browser.post(f"/notifications/{c['id']}/test").get_data(as_text=True)
     assert site.seen[-1][2]["Authorization"] == "Bearer top-secret" and json.loads(site.seen[-1][3])["event"] == "test"
     site.status = 500
-    assert "HTTP 500" in browser.post(f"/alerts/{c['id']}/test").get_data(as_text=True)
+    assert "HTTP 500" in browser.post(f"/notifications/{c['id']}/test").get_data(as_text=True)
     assert "not getting through" in browser.text("/")
-    browser.post(f"/alerts/{c['id']}/toggle")
+    browser.post(f"/notifications/{c['id']}/toggle")
     assert "not getting through" not in browser.text("/") and "Nobody gets alerts yet" in browser.text("/")
     # a stored password stays with its server
-    browser.post(f"/alerts/{c['id']}/edit", {"name": "Hook", "url": site.url})
+    browser.post(f"/notifications/{c['id']}/edit", {"name": "Hook", "severity-critical": "on", "url": site.url})
     assert "top-secret" in one(db, "SELECT * FROM channels")["config"]
-    browser.post(f"/alerts/{c['id']}/edit", {"name": "Hook", "url": "https://other.example/"})
+    browser.post(f"/notifications/{c['id']}/edit", {"name": "Hook", "severity-critical": "on", "url": "https://other.example/"})
     assert "top-secret" not in one(db, "SELECT * FROM channels")["config"]
-    browser.post(f"/alerts/{c['id']}/delete")
+    browser.post(f"/notifications/{c['id']}/delete")
     assert not one(db, "SELECT * FROM channels")
 
 
 def test_email_password_needs_protection(browser, db):
-    form = {"name": "Mail", "host": "mail.example.com", "port": "25", "security": "none", "user": "u", "password": "p", "sender": "a@example.com", "to": "b@example.com"}
-    assert "travel unprotected" in browser.post("/alerts/new?type=email", form).get_data(as_text=True)
-    assert "one email address" in browser.post("/alerts/new?type=email", {**form, "security": "ssl", "to": "a@b.com, c@d.com"}).get_data(as_text=True)
-    browser.post("/alerts/new?type=email", {**form, "security": "ssl"})
+    form = {"name": "Mail", "host": "mail.example.com", "port": "25", "security": "none", "user": "u", "password": "p", "sender": "a@example.com", "to": "b@example.com", "severity-critical": "on"}
+    assert "travel unprotected" in browser.post("/notifications/new?type=email", form).get_data(as_text=True)
+    assert "one email address" in browser.post("/notifications/new?type=email", {**form, "security": "ssl", "to": "a@b.com, c@d.com"}).get_data(as_text=True)
+    browser.post("/notifications/new?type=email", {**form, "security": "ssl"})
     assert json.loads(one(db, "SELECT * FROM channels")["config"])["security"] == "ssl"
 
 
@@ -330,7 +330,7 @@ def test_full_dashboard(browser, db, add, engine, channel):
               "updates_waiting": {"plugin:a": 1, "theme:b": 2}, "core_waiting_days": 3}
     for day in (db.day(), "2026-01-01"):
         db.run("INSERT INTO daily VALUES (?, ?, ?)", (m["id"], day, json.dumps(record)))
-    db.run("UPDATE monitors SET problems=?", (json.dumps([["domain", "Domain name expires in 20 days"]]),))
+    engine.refresh_alerts()
     for path in ("/", f"/monitors/{m['id']}"):
         page = browser.text(path)
         assert "&lt;b&gt;bad&lt;/b&gt;" in page and "<b>bad" not in page and "Domain name expires in 20 days" in page and "60 login" in page
@@ -342,20 +342,23 @@ def test_folded_groups(browser, db, add):
     forms.add_group(db, "Customers")
     add(name="Inside", group_id=1)
     add(url="https://b.example", name="Alone")
-    db.run("UPDATE monitors SET problems='[[\"d\", \"Broken\"]]', status='up' WHERE name='Inside'")
+    db.run("UPDATE monitors SET problems='[[\"spam\", \"Broken\", \"critical\", 1]]', status='up' WHERE name='Inside'")
     fold = lambda page: {k: (bool(o), dot) for k, o, dot in re.findall(r'<details class="fold" data-fold="(\w+)"( open)?><summary><span class="dot (\w*)">', page)}
     assert {k: v[0] for k, v in fold(browser.text("/")).items()} == {"g1": True, "g0": True, "messages": True, "servers": True, "outages": True}
     browser.client.set_cookie("folded", 'g1.outages.<script>.g99')
     page = browser.text("/")
     assert fold(page)["g1"] == (False, "bad") and fold(page)["outages"][0] is False and fold(page)["g0"][0] and fold(page)["messages"] == (True, "bad")
-    assert "1 with alarms" in page and "<script>" not in page and page.count("<details") == page.count("</details>")
+    assert "1 with problems" in page and "<script>" not in page and page.count("<details") == page.count("</details>")
 
 
 def test_the_urgent_renewal_is_on_top(db, engine, add):
     from sitewatchboard.board import Board
     m = add()
-    for tls, domain, top, level in ((62, 41, "domain 41 d", "warn"), (5, 41, "SSL 5 d", "bad"), (62, None, "SSL 62 d", "ok"), (None, None, "SSL n/a", "na")):
-        cell = Board(db, engine).cells(m, {"tls_days": tls, "domain_days": domain}, None, [], [], [], False)[-1]
+    for tls, domain, top, level in ((62, 41, "domain 41 d", "ok"), (62, 29, "domain 29 d", "warn"), (5, 4, "domain 4 d", "bad"), (5, 41, "SSL 5 d", "bad"), (12, 6, "domain 6 d", "bad"), (62, None, "SSL 62 d", "ok"), (None, None, "SSL n/a", "na")):
+        db.run("INSERT OR REPLACE INTO daily VALUES (?, '2026-05-01', ?)", (m["id"], json.dumps({"tls_days": tls, "domain_days": domain})))
+        engine.refresh_alerts()
+        m, board = one(db, "SELECT * FROM monitors"), Board(db, engine)
+        cell = board.cells(m, {"tls_days": tls, "domain_days": domain}, board.open_alerts("m1", m), False)[-1]
         assert (cell[1], cell[3]) == (top, level)
 
 

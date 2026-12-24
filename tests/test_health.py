@@ -147,41 +147,19 @@ def wp(**kw):
 def test_updates_are_counted_per_plugin():
     today = wp(plugins_to_update=["old", "new"])
     health.add_waiting(today, [wp(plugins_to_update=["old"]), {"http": {}}, wp(plugins_to_update=["old", "gone"]), wp()])
-    assert today["updates_waiting"] == {"plugin:old": 3, "plugin:new": 1}
-    assert health.problems(today, None) == [("updates", "Updates waiting for 3 days or more: old")]
-    assert health.notices(today)[0][::2] == ("Update", 0)
+    assert today["updates_waiting"] == {"plugin:old": 3, "plugin:new": 1} and health.updates_text(today) == "2 plugins"
 
 
 def test_unrelated_updates_do_not_add_up():
     today = wp(plugins_to_update=["c"])
     health.add_waiting(today, [wp(plugins_to_update=["b"]), wp(plugins_to_update=["a"])])
-    assert not health.problems(today, None) and health.notices(today) == [("Update", "1 plugin", 2, "updates")]
+    assert today["updates_waiting"] == {"plugin:c": 1}
 
 
 def test_core_updates():
     today = wp(core_updates=1, core_update_type="major", core_update_version="8.0")
     health.add_waiting(today, [wp(core_updates=1)] * 12)
-    assert today["core_waiting_days"] == 13 and not health.problems(today, None) and health.notices(today) == [("Update", "WordPress 8.0", 1, "updates")]
-    health.add_waiting(today, [wp(core_updates=1)] * 13)
-    assert health.problems(today, None)[0][0] == "core-major"
-    today = wp(core_updates=1, core_update_type="minor", core_update_version="7.0.1")
-    health.add_waiting(today, [])
-    assert health.problems(today, None)[0][0] == "core-minor"
-
-
-def test_every_alarm():
-    record = {"http": {"error": "HTTP", "spam_words": 5}, "tls_days": 13, "domain_days": 29, "wp": {"core_checksums_ok": False}, "php_fatals": 1, "log": {"http_5xx": 20}, "uptime_24h": 98.9,
-              "blacklist": {"listed": ["zen"]}, "psi": {"mobile": {"score": 80}}}
-    found = dict(health.problems(record, {"http": {"spam_words": 1}, "psi": {"mobile": {"score": 95}}}))
-    assert set(found) == {"unreachable", "spam", "tls", "domain", "core-files", "fatal", "5xx", "uptime", "blacklist", "speed"}
-    assert found["fatal"] == "1 fatal PHP error yesterday"
-    assert health.problems({"http": {"status": 200, "spam_words": 5}, "tls_days": 14, "domain_days": 30, "uptime_24h": 99}, None) == []
-
-
-def test_every_notice():
-    record = {"tls_days": 20, "domain_days": 59, "wp": {"cron_overdue": 5, "registration_open": True, "new_users": 5}, "php_errors": 5, "uptime_24h": 99.5, "log": {"auth": {"login_posts": 50, "register_posts": 50}}, "ssh_error": "x"}
-    assert len(health.notices(record)) == 9 and not health.problems(record, None)
-    assert health.notices({}) == []
+    assert today["core_waiting_days"] == 13 and health.updates_text(today) == "WordPress 8.0" and health.updates_text({}) == ""
 
 
 def test_collect_puts_it_together(site, monkeypatch):

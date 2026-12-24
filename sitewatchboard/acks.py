@@ -5,7 +5,7 @@ problem is solved, when it gets worse (that is a new code) or when its time is o
 import json
 import time
 
-DAYS = {"down": 7, "alarm": 7, "notice": 30}
+DAYS, DAYS_INFO = 7, 30
 TABLES = {"m": "monitors", "c": "connections"}
 
 
@@ -24,9 +24,9 @@ def _change(con, target, change):
             con.execute(f"UPDATE {table} SET acks=? WHERE id=?", (json.dumps(new), number))
 
 
-def add(con, target, code, by, now=None):
+def add(con, target, code, by, days=DAYS, now=None):
     now = now or time.time()
-    _change(con, target, lambda acks: {**acks, code: {"at": now, "until": now + DAYS[code.split(":")[0]] * 86400, "by": by}})
+    _change(con, target, lambda acks: {**acks, code: {"at": now, "until": now + days * 86400, "by": by}})
 
 
 def remove(con, target, code):

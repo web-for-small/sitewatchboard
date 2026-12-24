@@ -73,6 +73,19 @@ MIGRATIONS = [
     ALTER TABLE monitors ADD COLUMN acks TEXT NOT NULL DEFAULT '{}';
     ALTER TABLE connections ADD COLUMN acks TEXT NOT NULL DEFAULT '{}';
     """,
+    # 4: alerts can be changed, and everybody has their own notifications
+    """
+    CREATE TABLE rules (id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '', metric TEXT NOT NULL DEFAULT '', op TEXT NOT NULL DEFAULT '',
+        value REAL, severity TEXT NOT NULL CHECK (severity IN ('critical', 'warning', 'info')), enabled INTEGER NOT NULL DEFAULT 1,
+        group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE, monitor_id INTEGER REFERENCES monitors(id) ON DELETE CASCADE);
+    ALTER TABLE channels ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
+    ALTER TABLE channels ADD COLUMN severities TEXT NOT NULL DEFAULT '["critical", "warning"]';
+    ALTER TABLE channels ADD COLUMN picks TEXT NOT NULL DEFAULT '{}';
+    UPDATE channels SET user_id = (SELECT min(id) FROM users WHERE role = 'admin');
+    UPDATE monitors SET acks = replace(replace(replace(replace(acks, '"notice:tls"', '"alert:tls-early"'), '"notice:domain"', '"alert:domain-early"'), '"notice:uptime"', '"alert:uptime-low"'), '"notice:updates"', '"alert:updates-new"');
+    UPDATE monitors SET acks = replace(replace(replace(replace(acks, '"notice:plugin_error"', '"alert:no-data"'), '"notice:ssh_error"', '"alert:no-data"'), '"notice:', '"alert:'), '"alarm:', '"alert:');
+    UPDATE connections SET acks = replace(acks, '"alarm:', '"alert:');
+    """,
 ]
 
 DEFAULTS = {

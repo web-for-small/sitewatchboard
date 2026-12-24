@@ -38,8 +38,7 @@
 {% macro site_detail(s) %}
 <div class="detail">
 {% if s.charts %}<div class="box wide charts">{% for title, svg, note in s.charts %}<figure><figcaption>{{ title }}</figcaption>{{ svg }}{% if note %}<small>{{ note }}</small>{% endif %}</figure>{% endfor %}</div>{% endif %}
-{% if s.alarms %}<div class="box bad"><h4>Alarms</h4><ul>{% for text, seen in s.alarms %}<li>{{ text }}{{ " (acknowledged)" if seen }}</li>{% endfor %}</ul></div>{% endif %}
-{% if s.notices %}<div class="box warn"><h4>Notices</h4><ul>{% for text, seen in s.notices %}<li>{{ text }}{{ " (acknowledged)" if seen }}</li>{% endfor %}</ul></div>{% endif %}
+{% for title, items, css in (("Alerts", s.alarms, "bad" if s.alarms|selectattr("css", "equalto", "bad")|list else "warn"), ("For information", s.infos, "")) if items %}<div class="box {{ css }}"><h4>{{ title }}</h4><ul>{% for a in items %}<li>{{ a.text }}{{ " (acknowledged)" if a.seen }}</li>{% endfor %}</ul></div>{% endfor %}
 {% for title, rows in s.boxes %}<div class="box"><h4>{{ title }}</h4>{{ kv(rows) }}</div>{% endfor %}
 {% if not s.rec %}<p class="quiet">{{ "The first health check is running." if s.busy else "No health check yet." }}</p>{% endif %}
 </div>

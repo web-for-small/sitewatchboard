@@ -1,10 +1,11 @@
 """Checks everything people type (or import) before it reaches the database."""
 import json
+import math
 import re
 import secrets
 import time
 
-from . import net
+from . import net, rules
 
 INTERVALS = {60: "1 minute", 120: "2 minutes", 300: "5 minutes", 600: "10 minutes", 1800: "30 minutes", 3600: "1 hour"}
 UNITS = {"minutes": 60, "hours": 3600, "days": 86400}
@@ -173,6 +174,45 @@ def channel(data, kind, old=None):
     if old and not same and not data.get(hidden):
         config[hidden] = ""
     return name, config
+
+
+# ---------- alerts ----------
+def rule(db, data, old=None):
+    """The row for the table `rules`. `old`: a rules.Rule that is being changed; a built-in one keeps its name and measurement."""
+    if old and not old.own:
+        out = {"code": old.code, "name": "", "metric": "", "op": ""}
+        metric, where = old.metric, old.where
+    else:
+        metric = choice(data, "metric", "Measurement", rules.METRICS)
+        out = {"code": old.code if old else f"own-{secrets.token_hex(4)}", "name": text(data, "name", "Name", 60), "metric": metric, "op": choice(data, "op", "Condition", rules.OPS)}
+        where = rules.METRICS[metric].where
+    out["severity"], out["enabled"] = choice(data, "severity", "Severity", rules.SEVERITIES), int("enabled" in data)
+    out["value"] = out["group_id"] = out["monitor_id"] = None
+    if metric:
+        try:
+            out["value"] = float(str(data.get("value", "")).strip().replace(",", "."))
+        except ValueError:
+            raise FormError("The limit must be a number.") from None
+        if not math.isfinite(out["value"]) or not 0 <= out["value"] <= 1e9:
+            raise FormError("The limit must be between 0 and 1000000000.")
+    scope = str(data.get("scope") or "")
+    if scope and where != "account":
+        kind, number = scope[0], scope[1:]
+        table = {"g": "groups", "m": "monitors"}.get(kind)
+        row = db.one(f"SELECT * FROM {table} WHERE id=?", (number,)) if table and number.isdigit() else None
+        if not row or (kind == "g" and where != "site") or (kind == "m" and rules.KINDS[row["kind"]] != where):
+            raise FormError("Choose where this alert applies.")
+        out["group_id" if kind == "g" else "monitor_id"] = row["id"]
+    return out
+
+
+def choices(data, rule_list):
+    """What a notification channel wants: (severities, {code: "always" or "never"})."""
+    severities = [s for s in rules.SEVERITIES if f"severity-{s}" in data]
+    picks = {r.code: data[f"pick-{r.code}"] for r in rule_list if data.get(f"pick-{r.code}") in ("always", "never")}
+    if not severities and "always" not in picks.values():
+        raise FormError("Choose at least one severity, or set one alert to always.")
+    return severities, picks
 
 
 # ---------- moving to another server ----------

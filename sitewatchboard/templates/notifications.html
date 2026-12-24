@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">My notifications</h2>
+<p>These are only yours. You hear about {{ "everything" if me.admin else "the websites you can see" }}, and each way gets the severities and alerts you choose for it. A message follows when it is solved.{% if me.admin %} What counts as a problem is set under <a href="{{ url_for('alerts') }}">Alerts</a>.{% endif %}</p>
+{% for c in channels %}<div class="box item{{ ' bad' if c.last_error and c.enabled }}"><h3>{{ c.name }}{{ "" if c.enabled else " (off)" }}</h3>
+<p>{{ {"ntfy": "ntfy", "email": "Email", "webhook": "Webhook"}[c.type] }} · gets: {{ c.gets }} · last sent: {{ c.last }}{% if c.waiting %} · {{ c.waiting }} waiting{% endif %}</p>
+{% if c.last_error %}<p class="pill bad">{{ c.last_error }}</p>{% endif %}
+<div class="actions">{{ ui.action(url_for("channel_action", channel_id=c.id, action="test"), "Send test", "primary") }}<a class="btn" href="{{ url_for('channel_edit', channel_id=c.id) }}">Edit</a>
+{{ ui.action(url_for("channel_action", channel_id=c.id, action="toggle"), "Turn off" if c.enabled else "Turn on") }}{{ ui.action(url_for("channel_action", channel_id=c.id, action="delete"), "Delete", "danger") }}</div></div>
+{% else %}<p class="flash warn">You get no alerts yet.</p>{% endfor %}
+<p><a class="btn primary" href="{{ url_for('channel_new') }}">Add a way to be alerted</a></p>
+{% endblock %}

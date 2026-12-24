@@ -6,7 +6,7 @@
 <form method="post" class="form">{{ ui.csrf_field() }}
 {{ ui.field("username", "User name", v.username, hint="A name or an email address. It is used to log in.", required=true, extra='autocapitalize="none" autocomplete="off" maxlength="60" autofocus') }}
 <fieldset><legend>Role</legend>
-<label class="check"><input type="radio" name="role" value="user"{{ " checked" if v.role != "admin" }}> <span>Limited<small>Sees only what you choose below. No settings, alerts, hosting accounts, secrets or other users.</small></span></label>
+<label class="check"><input type="radio" name="role" value="user"{{ " checked" if v.role != "admin" }}> <span>Limited<small>Sees only what you choose below. Own notifications, but no settings, alert rules, hosting accounts, secrets or other users.</small></span></label>
 <label class="check"><input type="radio" name="role" value="admin"{{ " checked" if v.role == "admin" }}> <span>Administrator<small>Sees and changes everything, including users.</small></span></label>
 </fieldset>
 <div data-show="role=user">

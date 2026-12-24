@@ -135,8 +135,17 @@ def add(db):
 
 
 @pytest.fixture
+def add_monitor(add):
+    return add
+
+
+@pytest.fixture
 def channel(db):
-    db.run("INSERT INTO channels (type, name, config) VALUES ('webhook', 'Hook', ?)", (json.dumps({"url": "http://127.0.0.1:1/"}),))
+    from sitewatchboard import accounts
+    with db.write() as con:
+        row = con.execute("SELECT id FROM users WHERE role='admin'").fetchone()
+        owner = row[0] if row else accounts.add_user(con, "owner", "admin", "x")
+        con.execute("INSERT INTO channels (type, name, config, user_id) VALUES ('webhook', 'Hook', ?, ?)", (json.dumps({"url": "http://127.0.0.1:1/"}), owner))
     return lambda: [json.loads(r["message"]) for r in db.all("SELECT message FROM outbox ORDER BY id")]
 
 

@@ -4,6 +4,23 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.5.0 - 2026-12-24
+
+### New
+- **Alerts** page for administrators: all alerts in one list, each with a severity (critical, warning or info), a limit and an on/off switch. An alert can apply to everything, one group or one website.
+- Make your own alerts on more than 30 measurements, from response time to database size.
+- New built-in alerts: repeated outages, slow answers, few security headers, missing SPF or DMARC, old PHP, slow first byte, very big homepage, low mobile speed, too many autoloaded options, and a hosting account that is almost full.
+- **Notifications** page for everybody, also for limited users: your own ways to be alerted. Each one gets the severities you choose, and single alerts can be set to always or never. You only hear about websites you can see.
+
+### Changed
+- Critical turns a website red, a warning turns it amber, and information keeps it green. Information is folded away below the alerts.
+- Messages now start with CRITICAL, WARNING, INFO or SOLVED instead of HEALTH. Webhooks also get a `severity`, and `event` is `solved` when a health problem is gone.
+- Existing alert channels now belong to the first administrator. Other administrators add their own under Notifications.
+
+### Security
+- Addresses entered by limited users never reach the private network, even with `SWB_ALLOW_PRIVATE=1`.
+- Emails go to exactly the address that was checked.
+
 ## 1.4.0 - 2026-12-24
 
 ### New

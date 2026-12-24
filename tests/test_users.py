@@ -32,10 +32,10 @@ def person(app, browser):
 def world(db, add):
     mine, other = add(url="https://mine.example", name="Mine-site"), add(url="https://other.example", name="Other-site")
     job, secret_job = add("push", name="Mine-job"), add("push", name="Other-job")
-    db.run("INSERT INTO connections (name, target, problems) VALUES ('Secret-host', 'user@host.example', '[[\"x\", \"Host-alarm\"]]')")
+    db.run("INSERT INTO connections (name, target, problems) VALUES ('Secret-host', 'user@host.example', '[[\"account\", \"Host-alarm\", \"warning\", 1]]')")
     for m in (mine, other):
         db.run("INSERT INTO outages (monitor_id, started, ended, reason) VALUES (?, ?, ?, ?)", (m["id"], time.time() - 900, time.time() - 600, "Outage-" + m["name"]))
-    db.run("UPDATE monitors SET problems='[[\"d\", \"Other-alarm\"]]' WHERE id=?", (other["id"],))
+    db.run("UPDATE monitors SET problems='[[\"tls\", \"Other-alarm\", \"warning\", 1]]' WHERE id=?", (other["id"],))
     db.run("INSERT INTO groups (name) VALUES ('Other-customers')")
     db.run("UPDATE monitors SET group_id=1 WHERE id=?", (other["id"],))
     return {"mine": mine["id"], "other": other["id"], "job": job["id"], "secret_job": secret_job["id"]}
@@ -68,7 +68,7 @@ def test_every_other_page_is_closed_for_limited_people(app, person, world):
         if rule.endpoint in accounts.LIMITED | {"static", "push", "healthz"}:
             continue
         path = rule.rule
-        for part, value in (("<int:monitor_id>", "1"), ("<int:channel_id>", "1"), ("<int:connection_id>", "1"), ("<int:user_id>", "1"), ("<action>", "delete"), ("<name>", "site-metrics.php")):
+        for part, value in (("<int:monitor_id>", "1"), ("<int:channel_id>", "1"), ("<int:connection_id>", "1"), ("<int:user_id>", "1"), ("<action>", "delete"), ("<name>", "site-metrics.php"), ("<code>", "tls")):
             path = path.replace(part, value)
         assert "<" not in path
         for method in rule.methods & {"GET", "POST"}:

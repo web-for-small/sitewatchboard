@@ -4,7 +4,7 @@
 {% block body %} data-refresh="60"{% endblock %}
 {% block state %}<a class="state {{ b.state }}" href="#messages"><span class="dot {{ b.state }}"></span>{{ b.summary }}</a>{% endblock %}
 {% block content %}
-{% if b.broken_channels %}<p class="flash bad">Alerts are not getting through: {{ b.broken_channels|join(", ") }}. <a href="{{ url_for('alerts') }}">See why</a></p>
+{% if b.broken_channels %}<p class="flash bad">Alerts are not getting through: {{ b.broken_channels|join(", ") }}. <a href="{{ url_for('notifications') }}">See why</a></p>
 {% elif b.no_channels %}<p class="flash warn">Nobody gets alerts yet. <a href="{{ url_for('channel_new') }}">Choose how to be alerted</a></p>{% endif %}
 {% if b.empty %}
 {% if not me.admin %}<div class="hello"><h2>Nothing to see yet</h2><p>No website has been shared with you so far. Please ask the person who invited you.</p></div>
@@ -27,7 +27,7 @@
 <div class="c resp" data-l="Response">{{ s.spark }}<small>{{ "%.0f ms now"|format(s.current) if s.current is not none else "-" }}</small></div>
 {% for label, main, small, state, tip in s.cells %}<div class="c {{ state }}" data-l="{{ label }}"{% if tip %} title="{{ tip }}"{% endif %}><span class="v">{{ ui.pill(state, main) }}</span>{% if small %}<small>{{ small }}</small>{% endif %}</div>
 {% endfor %}
-<div class="c notes" data-l="Notes">{% for a in s.attention if not a.seen %}<div title="{{ a.text }}"><span class="tag {{ a.css }}">{{ a.kind }}</span>{{ a.text }}</div>{% else %}<span class="quiet">{{ "Paused" if s.paused else s.attention|length ~ " acknowledged" if s.attention else "All good" if s.rec else "Checking…" }}</span>{% endfor %}</div>
+<div class="c notes" data-l="Notes">{% for a in s.attention if not a.seen and a.css != "info" %}<div title="{{ a.text }}"><span class="tag {{ a.css }}">{{ a.kind }}</span>{{ a.text }}</div>{% else %}<span class="quiet">{{ "Paused" if s.paused else s.infos|length ~ " for information" if s.infos else "Acknowledged" if s.attention else "All good" if s.rec else "Checking…" }}</span>{% endfor %}</div>
 </summary>
 <div class="rowbar">{{ ui.buttons(s.m, s.busy) }}<span class="links"><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">Open website ↗</a> · <a href="{{ url_for('monitor', monitor_id=s.id) }}">Full page</a></span></div>
 {{ ui.site_detail(s) }}
@@ -37,9 +37,10 @@
 </div>
 </details>
 {% endfor %}
-<div id="messages">{% call fold("messages", b.messages_state) %}<h2>Alarms and notices{% if b.messages %}<span class="cnt">{{ b.messages|length }} open, most urgent first</span>{% endif %}
+<div id="messages">{% call fold("messages", b.messages_state) %}<h2>Alerts{% if b.messages %}<span class="cnt">{{ b.messages|length }} open, most urgent first</span>{% endif %}
 {% if b.messages|length > 1 and me.can("ack") %}{{ ui.action(url_for("acknowledge"), "Acknowledge all", "small", {"action": "all"}) }}{% endif %}</h2>{% endcall %}
 {% if b.messages %}{{ ui.messages(b.messages) }}{% else %}<div class="allclear"><span class="dot ok"></span>{{ "Nothing new." if b.seen else "Nothing needs attention." }}</div>{% endif %}
+{% if b.infos %}<details class="more infos"><summary>{{ b.infos|length }} for information</summary>{{ ui.messages(b.infos) }}{% if b.infos|length > 1 and me.can("ack") %}{{ ui.action(url_for("acknowledge"), "Acknowledge all", "small", {"action": "all-info"}) }}{% endif %}</details>{% endif %}
 {% if b.seen %}<details class="more seen"><summary>{{ b.seen|length }} acknowledged</summary>{{ ui.messages(b.seen) }}<p class="quiet">They return when they get worse or come back after being solved.</p></details>{% endif %}
 </details></div>
 {% if me.admin or b.cards %}

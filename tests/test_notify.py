@@ -5,19 +5,27 @@ import time
 
 import pytest
 
-from sitewatchboard import net, notify
+from sitewatchboard import accounts, net, notify
 
 MESSAGE = {"event": "down", "title": "DOWN: Café", "body": "HTTP 500\nhttps://example.com", "priority": 5, "monitor": "Café", "url": "https://example.com", "link": "https://board.example/monitors/1", "time": "2026-01-01T00:00:00+00:00"}
 
 
-def add(db, kind, config):
-    return db.run("INSERT INTO channels (type, name, config) VALUES (?, ?, ?)", (kind, kind, json.dumps(config))).lastrowid
+def add(db, kind, config, who="anna", role="admin", **more):
+    with db.write() as con:
+        row = con.execute("SELECT id FROM users WHERE username=?", (who,)).fetchone()
+        user = row[0] if row else accounts.add_user(con, who, role, "x")
+        return con.execute("INSERT INTO channels (type, name, config, user_id, severities, picks) VALUES (?, ?, ?, ?, ?, ?)",
+                           (kind, kind, json.dumps(config), user, json.dumps(more.get("severities", ["critical", "warning"])), json.dumps(more.get("picks", {})))).lastrowid
+
+
+def queue(con, message=None, monitor=0, items=(("down", "critical"),)):
+    notify.queue(con, monitor, items, lambda chosen: message or {**MESSAGE, "body": ",".join(i[0] for i in chosen)})
 
 
 def test_ntfy(db, site):
     add(db, "ntfy", {"server": site.url, "topic": "abc", "token": "tk"})
     with db.write() as con:
-        notify.queue(con, MESSAGE)
+        queue(con, MESSAGE)
     assert notify.deliver(db) == 1 and not db.all("SELECT * FROM outbox")
     method, path, headers, body = site.seen[0]
     data = json.loads(body)
@@ -28,7 +36,7 @@ def test_ntfy(db, site):
 def test_webhook_retries_and_recovers(db, site):
     c = add(db, "webhook", {"url": site.url, "authorization": "Bearer x"})
     with db.write() as con:
-        notify.queue(con, MESSAGE)
+        queue(con, MESSAGE)
     now = time.time()
     site.status = 500
     assert notify.deliver(db, now) == 0
@@ -43,7 +51,7 @@ def test_gives_up_after_a_day_and_does_not_block_others(db, site):
     add(db, "webhook", {"url": "http://127.0.0.1:1/"})
     add(db, "webhook", {"url": site.url})
     with db.write() as con:
-        notify.queue(con, MESSAGE)
+        queue(con, MESSAGE)
     assert notify.deliver(db) == 1 and len(db.all("SELECT * FROM outbox")) == 1
     notify.deliver(db, time.time() + 25 * 3600)
     assert not db.all("SELECT * FROM outbox")
@@ -52,7 +60,7 @@ def test_gives_up_after_a_day_and_does_not_block_others(db, site):
 def test_channel_that_is_off_gets_nothing(db):
     db.run("UPDATE channels SET enabled=0 WHERE id=?", (add(db, "webhook", {"url": "http://127.0.0.1:1/"}),))
     with db.write() as con:
-        notify.queue(con, MESSAGE)
+        queue(con, MESSAGE)
     assert not db.all("SELECT * FROM outbox")
 
 
@@ -111,3 +119,59 @@ def test_private_targets_are_refused(site, monkeypatch):
     monkeypatch.delenv("SWB_ALLOW_PRIVATE")
     with pytest.raises(net.NetError, match="private network"):
         notify.send_webhook({"url": site.url}, MESSAGE)
+
+
+def boxes(db):
+    return {r["type"] + str(r["channel_id"]): json.loads(r["message"])["body"] for r in db.all("SELECT o.*, c.type FROM outbox o JOIN channels c ON c.id = o.channel_id")}
+
+
+def test_each_channel_gets_its_own_choice(db):
+    hook = {"url": "http://127.0.0.1:1/"}
+    add(db, "webhook", hook, severities=["critical"])
+    add(db, "webhook", hook, severities=["critical", "warning", "info"], picks={"tls": "never"})
+    add(db, "webhook", hook, severities=[], picks={"cron": "always"})
+    add(db, "webhook", hook, severities=["info"], picks={"cron": "never"})
+    with db.write() as con:
+        queue(con, items=(("down", "critical"), ("tls", "warning"), ("cron", "info")))
+    assert boxes(db) == {"webhook1": "down", "webhook2": "down,cron", "webhook3": "cron"}
+
+
+def test_people_only_hear_about_their_websites(db, add_monitor):
+    mine, other = add_monitor(url="https://mine.example")["id"], add_monitor(url="https://other.example")["id"]
+    hook = {"url": "http://127.0.0.1:1/"}
+    add(db, "webhook", hook)
+    add(db, "webhook", hook, who="owner", role="user")
+    add(db, "webhook", hook, who="all", role="user")
+    db.run("INSERT INTO user_monitors SELECT id, ? FROM users WHERE username='owner'", (mine,))
+    db.run("UPDATE users SET all_monitors=1 WHERE username='all'")
+    for monitor, heard in ((mine, {1, 2, 3}), (other, {1, 3}), (0, {1})):
+        db.run("DELETE FROM outbox")
+        with db.write() as con:
+            queue(con, monitor=monitor)
+        assert {r["channel_id"] for r in db.all("SELECT channel_id FROM outbox")} == heard
+    db.run("DELETE FROM users WHERE username='anna'")
+    assert not db.all("SELECT 1 FROM channels WHERE id=1") and not db.all("SELECT 1 FROM outbox")
+
+
+def test_limited_users_never_reach_the_private_network(db, site, add_monitor):
+    add(db, "webhook", {"url": site.url}, who="owner", role="user")
+    add(db, "email", {"host": "127.0.0.1", "port": site.port, "security": "none", "sender": "a@b.example", "to": "a@b.example"}, who="owner", role="user")
+    add(db, "webhook", {"url": site.url})
+    db.run("UPDATE users SET all_monitors=1")
+    with db.write() as con:
+        queue(con, monitor=add_monitor()["id"])
+    assert notify.deliver(db, role="user") == 0 and not site.seen
+    errors = [r[0] for r in db.all("SELECT last_error FROM channels WHERE id < 3")]
+    assert errors == ["127.0.0.1 is on a private network."] * 2
+    assert notify.deliver(db, role="admin") == 1 and net.allow_private()
+
+
+def test_a_broken_channel_is_tried_once_per_round(db, monkeypatch):
+    add(db, "webhook", {"url": "http://127.0.0.1:1/"})
+    tried = []
+    monkeypatch.setattr(notify, "send", lambda *a: tried.append(1) or 1 / 0)
+    with db.write() as con:
+        queue(con)
+        queue(con)
+    notify.deliver(db)
+    assert len(tried) == 1

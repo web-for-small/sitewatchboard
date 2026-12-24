@@ -10,10 +10,10 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
-from . import acks, health, net, notify
+from . import acks, health, net, notify, rules
 
 RETRY_S = 30                    # a failed check is repeated after this many seconds
-WP_CODES = {"core-files", "fatal", "5xx", "core-minor", "core-major", "updates"}
+PRIORITY = {"critical": 5, "warning": 4, "info": 2}
 
 
 def duration(seconds):
@@ -73,8 +73,10 @@ class Engine:
 
     # ---------- threads ----------
     def start(self):
+        self.refresh_alerts()           # the built-in alerts may be different in this version
         threading.Thread(target=self._loop, args=(self.tick, 1), daemon=True, name="tick").start()
-        threading.Thread(target=self._loop, args=(lambda: notify.deliver(self.db), 2), daemon=True, name="notify").start()
+        for role in ("admin", "user"):          # a slow address of a limited user cannot hold up the administrators
+            threading.Thread(target=self._loop, args=(lambda role=role: notify.deliver(self.db, role=role), 2), daemon=True, name=f"notify-{role}").start()
 
     def stop(self):
         self.stopping.set()
@@ -254,9 +256,43 @@ class Engine:
 
     # ---------- alerts ----------
     def alert(self, con, event, m, title, body, priority):
+        """A message about something that does not work, or works again."""
+        rule = rules.down_rule(rules.load(self.db), m)
+        if rule:
+            notify.queue(con, m["id"], [(rule.code, rule.severity)], lambda _: self.message(event, m, title, body, min(priority, PRIORITY[rule.severity]), rule.severity))
+
+    def message(self, event, m, title, body, priority, severity):
         base = (self.db.get("public_url") or "").rstrip("/")
-        notify.queue(con, {"event": event, "title": title, "body": body, "priority": priority, "monitor": m["name"], "url": m["url"] or "",
-                           "link": (f"{base}/monitors/{m['id']}" if m["id"] else f"{base}/hosting") if base else "", "time": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")})
+        return {"event": event, "severity": severity, "title": title, "body": body, "priority": priority, "monitor": m["name"], "url": m["url"] or "",
+                           "link": (f"{base}/monitors/{m['id']}" if m["id"] else f"{base}/hosting") if base else "", "time": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+
+    def _tell(self, con, m, rule_list, before, found, seen, scheduled):
+        """Messages after a daily check. New alerts always; known ones once a day until acknowledged, except mere information."""
+        known, by_code = {p[0] for p in before}, {r.code: r for r in rule_list}
+        items = [(p[0], p[2], p[1]) for p in found if p[0] not in known or (p[2] != "info" and f"alert:{p[0]}" not in seen)]
+
+        def news(chosen):
+            if not scheduled and all(code in known for code, *_ in chosen):
+                return None
+            worst = chosen[0][1]            # the list is sorted
+            return self.message("health", m, f"{worst.upper()}: {m['name']}", "\n".join(f"- {text}" for _, _, text in chosen), PRIORITY[worst], worst)
+        notify.queue(con, m["id"], items, news)
+        open_now = {by_code[p[0]].family for p in found}
+        solved = [(p[0], p[2], by_code[p[0]].name) for p in before if p[0] in by_code and p[2] != "info" and not by_code[p[0]].once and by_code[p[0]].family not in open_now]
+        notify.queue(con, m["id"], solved, lambda chosen: self.message("solved", m, f"SOLVED: {m['name']}", "\n".join(f"- {name}" for _, _, name in chosen), 3, chosen[0][1]))
+
+    def refresh_alerts(self):
+        """Compare the last results with the alerts as they are now. Sends nothing."""
+        now = time.time()
+        with self.db.write() as con:
+            rule_list = rules.load(self.db)
+            for m in con.execute("SELECT * FROM monitors WHERE kind='site'").fetchall():
+                last = [json.loads(r["data"]) for r in con.execute("SELECT data FROM daily WHERE monitor_id=? ORDER BY day DESC LIMIT 2", (m["id"],))]
+                found = rules.evaluate(rule_list, m, *(last + [None, None])[:2], json.loads(m["problems"]), now)
+                con.execute("UPDATE monitors SET problems=? WHERE id=?", (json.dumps(found), m["id"]))
+            for c in con.execute("SELECT * FROM connections WHERE last_data IS NOT NULL").fetchall():
+                found = rules.evaluate(rule_list, None, json.loads(c["last_data"]), None, json.loads(c["problems"]), now)
+                con.execute("UPDATE connections SET problems=? WHERE id=?", (json.dumps(found), c["id"]))
 
     def _reminders(self, now):
         hours = self.db.get("reminder_hours")
@@ -326,43 +362,34 @@ class Engine:
         record["uptime_24h"], record["resp_24h"] = self.last_24h(monitor_id)
         older = [json.loads(r["data"]) for r in self.db.all("SELECT data FROM daily WHERE monitor_id=? AND day<? ORDER BY day DESC LIMIT 60", (monitor_id, today))]
         health.add_waiting(record, older)
-        found = health.problems(record, older[0] if older else None)
+        record["outages_7d"] = self.db.one("SELECT count(*) FROM outages WHERE monitor_id=? AND started >= ?", (monitor_id, time.time() - 7 * 86400))[0]
         with self.db.write() as con:
             fresh = con.execute("SELECT * FROM monitors WHERE id=? AND state='active'", (monitor_id,)).fetchone()
             if not fresh or fresh["url"] != m["url"]:
                 return
-            before = json.loads(fresh["problems"])
-            if record.get("plugin_error") or record.get("ssh_error"):       # no news from inside is not good news
-                found += [tuple(p) for p in before if p[0] in WP_CODES]
+            before, rule_list = json.loads(fresh["problems"]), rules.load(self.db)
+            found = rules.evaluate(rule_list, fresh, record, older[0] if older else None, before, time.time())
             con.execute("INSERT INTO daily VALUES (?, ?, ?) ON CONFLICT (monitor_id, day) DO UPDATE SET data=excluded.data", (monitor_id, today, json.dumps(record)))
             con.execute("UPDATE monitors SET problems=? WHERE id=?", (json.dumps(found), monitor_id))
-            acks.keep(con, f"m{monitor_id}", {f"alarm:{code}" for code, _ in found}, ("alarm",))
-            if not record.get("plugin_error") and not record.get("ssh_error"):
-                acks.keep(con, f"m{monitor_id}", {f"notice:{n[3]}" for n in health.notices(record)}, ("notice",))
-            new, seen = {code for code, _ in found} - {p[0] for p in before}, acks.active(fresh)
-            tell = [text for code, text in found if code in new or f"alarm:{code}" not in seen]
-            if tell and (new or scheduled):
-                self.alert(con, "health", fresh, f"HEALTH: {m['name']}", "\n".join(f"- {text}" for text in tell), 4)
-            elif before and not found:
-                self.alert(con, "up", fresh, f"HEALTH OK: {m['name']}", "All earlier problems are solved.", 3)
+            acks.keep(con, f"m{monitor_id}", {f"alert:{p[0]}" for p in found}, ("alert",))
+            self._tell(con, fresh, rule_list, before, found, acks.active(fresh), scheduled)
 
-    def run_account(self, connection_id):
+    def run_account(self, connection_id, tell=True):
         c = self.db.one("SELECT * FROM connections WHERE id=?", (connection_id,))
         if not c:
-            return
+            return None
         data = self.ssh.account(c)
-        found = []
-        if data.get("error"):
-            found.append(("account", data["error"]))
-        elif (data.get("disk_pct") or 0) >= 85:
-            found.append(("disk", f"Hosting account is {data['disk_pct']}% full"))
         with self.db.write() as con:
+            c = con.execute("SELECT * FROM connections WHERE id=?", (connection_id,)).fetchone()
+            if not c:
+                return None
+            before, rule_list = json.loads(c["problems"]), rules.load(self.db)
+            found = rules.evaluate(rule_list, None, data, None, before, time.time())
             con.execute("UPDATE connections SET last_day=?, last_data=?, problems=? WHERE id=?", (self.db.day(), json.dumps({**data, "checked": time.time()}), json.dumps(found), connection_id))
-            acks.keep(con, f"c{connection_id}", {f"alarm:{code}" for code, _ in found}, ("alarm",))
-            seen = acks.active(con.execute("SELECT acks FROM connections WHERE id=?", (connection_id,)).fetchone())
-            tell = [text for code, text in found if f"alarm:{code}" not in seen]
+            acks.keep(con, f"c{connection_id}", {f"alert:{p[0]}" for p in found}, ("alert",))
             if tell:
-                self.alert(con, "health", {"id": 0, "name": c["name"], "url": ""}, f"HEALTH: {c['name']}", "\n".join(f"- {t}" for t in tell), 4)
+                self._tell(con, {"id": 0, "name": c["name"], "url": ""}, rule_list, before, found, acks.active(c), True)
+        return data
 
     # ---------- SSH key ----------
     def public_key(self):

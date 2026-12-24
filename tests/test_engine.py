@@ -157,7 +157,7 @@ def test_daily_check_alerts(engine, db, add, channel, monkeypatch):
     run_daily(engine, db, m, monkeypatch, good, day="2026-05-01")
     assert not channel()
     run_daily(engine, db, m, monkeypatch, {**good, "tls_days": 9}, day="2026-05-02")
-    assert channel()[0]["title"] == "HEALTH: example.com" and "SSL certificate expires in 9 days" in channel()[0]["body"]
+    assert channel()[0]["title"] == "WARNING: example.com" and "SSL certificate expires in 9 days" in channel()[0]["body"]
     run_daily(engine, db, m, monkeypatch, {**good, "tls_days": 9}, scheduled=False)
     assert len(channel()) == 1          # "Check now" does not repeat a known problem
     run_daily(engine, db, m, monkeypatch, {**good, "tls_days": 9, "domain_days": 5}, scheduled=False)
@@ -165,15 +165,15 @@ def test_daily_check_alerts(engine, db, add, channel, monkeypatch):
     run_daily(engine, db, m, monkeypatch, {**good, "tls_days": 8, "domain_days": 5}, day="2026-05-03")
     assert len(channel()) == 3          # and the daily run repeats what is still open
     run_daily(engine, db, m, monkeypatch, good, day="2026-05-04")
-    assert channel()[3]["title"] == "HEALTH OK: example.com"
+    assert channel()[3]["title"] == "SOLVED: example.com" and channel()[3]["body"].splitlines() == ["- Domain name expires very soon", "- SSL certificate expires soon"]
 
 
 def test_wordpress_silence_is_not_good_news(engine, db, add, channel, monkeypatch):
     m = add(source="plugin", secret="s" * 40)
     run_daily(engine, db, m, monkeypatch, {"http": {"status": 200}, "wp": {"core_checksums_ok": False}}, day="2026-05-01")
     run_daily(engine, db, m, monkeypatch, {"http": {"status": 200}, "plugin_error": "WordPress plugin: HTTP 500"}, day="2026-05-02")
-    assert [p[0] for p in json.loads(reload(db, m)["problems"])] == ["core-files"]
-    assert "HEALTH OK" not in channel()[-1]["title"]
+    assert [p[0] for p in json.loads(reload(db, m)["problems"])] == ["core-files", "no-data"]
+    assert "SOLVED" not in channel()[-1]["title"]
 
 
 def test_daily_runs_once_a_day_at_the_right_time(engine, db, add, monkeypatch):

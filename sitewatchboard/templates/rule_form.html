@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">{{ old.name if old else "Make your own alert" }}</h2>
+<form method="post" class="form">{{ ui.csrf_field() }}
+{% if not old or old.own %}
+{{ ui.field("name", "Name", v.name, required=true, extra='maxlength="60"') }}
+<label class="field"><span>Measurement</span><select name="metric" required><option value="">Choose…</option>{% for t in topics %}<optgroup label="{{ t }}">{% for k, m in metrics.items() if m.group == t %}<option value="{{ k }}"{{ " selected" if v.metric == k }}>{{ m.label }}{{ " (" ~ m.unit ~ ")" if m.unit }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+<div class="pair"><label class="field"><span>Alert when it</span><select name="op">{% for k, label in ops.items() %}<option value="{{ k }}"{{ " selected" if v.op == k }}>{{ label }}</option>{% endfor %}</select></label>
+{{ ui.field("value", "Limit", v.value, required=true, extra='inputmode="decimal"') }}</div>
+{% elif old.metric %}
+{{ ui.field("value", metrics[old.metric].label ~ " " ~ ops[old.op] ~ (" (" ~ metrics[old.metric].unit ~ ")" if metrics[old.metric].unit else ""), v.value, required=true, hint="Normally " ~ "%g"|format(old.alert.limit) ~ ".", extra='inputmode="decimal"') }}
+{% endif %}
+<label class="field"><span>Severity</span><select name="severity">{% for k, label in severities.items() %}<option value="{{ k }}"{{ " selected" if v.severity == k }}>{{ label }}</option>{% endfor %}</select></label>
+{% if where != "account" %}<label class="field"><span>Applies to</span><select name="scope"><option value="">Everything</option>
+{% if groups %}<optgroup label="One group">{% for g in groups %}<option value="g{{ g.id }}"{{ " selected" if v.scope == "g" ~ g.id }}>{{ g.name }}</option>{% endfor %}</optgroup>{% endif %}
+{% if monitors %}<optgroup label="Only one">{% for m in monitors %}<option value="m{{ m.id }}"{{ " selected" if v.scope == "m" ~ m.id }}>{{ m.name }}</option>{% endfor %}</optgroup>{% endif %}</select>{% if not old %}<small>Not used for hosting accounts.</small>{% endif %}</label>{% endif %}
+{{ ui.check("enabled", "This alert is on", v.enabled) }}
+<div class="actions"><button class="btn primary">Save</button><a class="btn" href="{{ url_for('alerts') }}">Cancel</a></div></form>
+{% if old and old.row %}{{ ui.action(url_for("rule_reset", code=old.code), "Delete this alert" if old.own else "Back to normal", "danger" if old.own else "") }}{% endif %}
+{% endblock %}

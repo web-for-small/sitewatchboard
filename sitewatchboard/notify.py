@@ -2,6 +2,7 @@
 import json
 import smtplib
 import ssl
+import threading
 import time
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
@@ -12,12 +13,25 @@ RETRY = (60, 120, 300, 600, 1800)       # seconds between tries, then every 30 m
 GIVE_UP = 24 * 3600
 
 
-def queue(con, message, channel_id=None):
-    """Put a message in the outbox of every enabled channel (or of one channel)."""
+def wants(channel, code, severity):
+    """Does this channel take this alert? A choice for the single alert beats its severity."""
+    pick = json.loads(channel["picks"]).get(code)
+    return pick == "always" if pick else severity in json.loads(channel["severities"])
+
+
+def queue(con, monitor_id, items, build):
+    """Put a message in the outbox of every channel that wants at least one of the items.
+
+    `items`: tuples that start with (code, severity). `build` gets the ones for this channel and returns the message
+    or None. People only hear about what they may see; hosting accounts (monitor_id 0) are for administrators."""
     now = time.time()
-    where, args = ("id=?", (channel_id,)) if channel_id else ("enabled=1", ())
-    for row in con.execute(f"SELECT id FROM channels WHERE {where}", args).fetchall():
-        con.execute("INSERT INTO outbox (channel_id, message, created, next_try) VALUES (?, ?, ?, ?)", (row[0], json.dumps(message), now, now))
+    rows = con.execute("""SELECT c.* FROM channels c JOIN users u ON u.id = c.user_id WHERE c.enabled=1 AND (u.role='admin' OR (? != 0 AND
+                          (u.all_monitors=1 OR EXISTS (SELECT 1 FROM user_monitors x WHERE x.user_id=u.id AND x.monitor_id=?))))""", (monitor_id, monitor_id)).fetchall()
+    for channel in rows:
+        chosen = [i for i in items if wants(channel, *i[:2])]
+        message = build(chosen) if chosen else None
+        if message:
+            con.execute("INSERT INTO outbox (channel_id, message, created, next_try) VALUES (?, ?, ?, ?)", (channel["id"], json.dumps(message), now, now))
 
 
 def one_line(text):
@@ -26,7 +40,7 @@ def one_line(text):
 
 def send_ntfy(config, message):
     body = {"topic": config["topic"], "title": one_line(message["title"]), "message": message["body"][:3500], "priority": message.get("priority", 3),
-            "tags": [{"down": "red_circle", "up": "white_check_mark", "health": "warning"}.get(message["event"], "bell")]}
+            "tags": [{"down": "red_circle", "up": "white_check_mark", "solved": "white_check_mark", "health": "warning"}.get(message["event"], "bell")]}
     if message.get("link"):
         body["click"] = message["link"]
     headers = {"Content-Type": "application/json"}
@@ -46,24 +60,45 @@ def send_webhook(config, message):
         raise net.NetError(f"The webhook answered HTTP {r.status}")
 
 
+class _SMTP(smtplib.SMTP):
+    """Connects to exactly the address that was checked."""
+
+    def _get_socket(self, host, port, timeout):
+        return net.connect(host, port, timeout)
+
+
+class _SMTPS(smtplib.SMTP_SSL, _SMTP):
+    pass
+
+
 def send_email(config, message):
     mail = EmailMessage()
     mail["Subject"], mail["From"], mail["To"] = one_line(message["title"])[:200], config["sender"], config["to"]
     mail["Date"], mail["Message-ID"] = formatdate(), make_msgid(domain=config["sender"].rsplit("@", 1)[-1].strip("> "))
     mail.set_content(message["body"] + (f"\n\n{message['link']}" if message.get("link") else "") + "\n")
     host, port, security = config["host"], int(config["port"]), config.get("security", "starttls")
-    net.resolve(host, port)
     context = ssl.create_default_context()
-    server = smtplib.SMTP_SSL(host, port, timeout=20, context=context) if security == "ssl" else smtplib.SMTP(host, port, timeout=20)
-    with server:
-        if security == "starttls":
-            server.starttls(context=context)
-        if config.get("user"):
-            server.login(config["user"], config.get("password", ""))
-        server.send_message(mail)
+    server = _SMTPS(host, port, timeout=20, context=context) if security == "ssl" else _SMTP(host, port, timeout=20)
+    limit = threading.Timer(60, net.cut, (server.sock,))        # a server that answers forever must not block the others
+    limit.daemon = True
+    limit.start()
+    try:
+        with server:
+            if security == "starttls":
+                server.starttls(context=context)
+            if config.get("user"):
+                server.login(config["user"], config.get("password", ""))
+            server.send_message(mail)
+    finally:
+        limit.cancel()
 
 
 SENDERS = {"ntfy": send_ntfy, "email": send_email, "webhook": send_webhook}
+
+
+def send(channel, message, trusted):
+    with net.public_only(not trusted):
+        SENDERS[channel["type"]](json.loads(channel["config"]), message)
 
 
 def explain(error):
@@ -79,15 +114,18 @@ def explain(error):
     return net.describe(error)
 
 
-def deliver(db, now=None):
-    """Send everything that is due. Returns the number of messages sent."""
-    now, sent = now or time.time(), 0
-    rows = db.all("SELECT o.*, c.type, c.config FROM outbox o JOIN channels c ON c.id = o.channel_id WHERE o.next_try <= ? ORDER BY o.id LIMIT 50", (now,))
+def deliver(db, now=None, role=None):
+    """Send everything that is due (for people with this role). Returns the number of messages sent."""
+    now, sent, broken = now or time.time(), 0, set()
+    rows = db.all("SELECT o.*, c.type, c.config, u.role FROM outbox o JOIN channels c ON c.id = o.channel_id JOIN users u ON u.id = c.user_id WHERE o.next_try <= ? AND u.role = coalesce(?, u.role) ORDER BY o.id LIMIT 50", (now, role))
     for row in rows:
+        if row["channel_id"] in broken:
+            continue
         try:
-            SENDERS[row["type"]](json.loads(row["config"]), json.loads(row["message"]))
+            send(row, json.loads(row["message"]), row["role"] == "admin")
         except Exception as e:  # one broken channel must never stop the others
             error = explain(e)
+            broken.add(row["channel_id"])
             with db.write() as con:
                 con.execute("UPDATE channels SET last_error=? WHERE id=?", (error, row["channel_id"]))
                 if now - row["created"] > GIVE_UP:

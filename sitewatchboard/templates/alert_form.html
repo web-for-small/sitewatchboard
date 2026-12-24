@@ -26,6 +26,11 @@
 {{ ui.field("url", "Address", v.url, required=true, extra='autocapitalize="none"') }}
 {{ ui.field("authorization", "Authorization header (optional)", type="password", hint="Stored. Leave empty to keep it." if "authorization" in kept else "For example Bearer abc123", extra='autocomplete="off"') }}
 {% endif %}
-<div class="actions"><button class="btn primary">Save</button><a class="btn" href="{{ url_for('alerts') }}">Cancel</a></div></form>
+<fieldset><legend>Send me</legend>
+{% for k, label in severities.items() %}{{ ui.check("severity-" ~ k, label, k in chosen, {"critical": "Down, hacked or about to expire.", "warning": "Needs attention soon.", "info": "Good to know. Sent once, never repeated."}[k]) }}{% endfor %}
+<details class="more"{{ " open" if picks }}><summary>Choose single alerts</summary>
+{% for name, items in topics if items %}<h4>{{ name }}</h4>{% for r in items %}<label class="pick"><span>{{ r.name }}<small>{{ severities[r.severity] }}</small></span><select name="pick-{{ r.code }}"><option value="">By severity</option><option value="always"{{ " selected" if picks[r.code] == "always" }}>Always</option><option value="never"{{ " selected" if picks[r.code] == "never" }}>Never</option></select></label>{% endfor %}{% endfor %}
+</details></fieldset>
+<div class="actions"><button class="btn primary">Save</button><a class="btn" href="{{ url_for('notifications') }}">Cancel</a></div></form>
 {% endif %}
 {% endblock %}
