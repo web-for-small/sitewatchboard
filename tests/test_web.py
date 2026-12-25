@@ -422,6 +422,21 @@ def test_full_dashboard(browser, db, add, engine, channel):
     assert "Connection refused" in browser.text(f"/monitors/{m['id']}")
 
 
+def test_notes_in_the_error_log_are_shown_apart(browser, db, add, engine):
+    m = add(source="plugin", secret="s" * 40)
+    groups = [{"msg": "Payment gateway with handle <x>", "n": 34, "fatal": False}, {"msg": "PHP Warning:  headers already sent", "n": 4, "fatal": False}]
+    db.run("INSERT INTO daily VALUES (?, ?, ?)", (m["id"], db.day(), json.dumps({"http": {"status": 200}, "php_errors": 38, "php_fatals": 0, "php_error_groups": groups})))
+    engine.refresh_alerts()
+    page = browser.text(f"/monitors/{m['id']}")
+    errors, notes = page.index("PHP errors yesterday"), page.index("Notes in the PHP error log yesterday")
+    assert errors < page.index("headers already sent") < notes < page.index("Payment gateway with handle &lt;x&gt;")
+    assert "<td>4</td>" in page and "<td>38</td>" not in page and "38 PHP errors" not in page
+    assert "PHP 4<" in browser.text("/") and "PHP 38" not in browser.text("/")
+    db.run("UPDATE daily SET data=?", (json.dumps({"http": {"status": 200}, "php_errors": 34, "php_fatals": 0, "php_error_groups": groups[:1]}),))
+    page = browser.text(f"/monitors/{m['id']}")
+    assert "PHP errors yesterday" not in page and "<td>0</td>" in page
+
+
 def test_folded_groups(browser, db, add):
     forms.add_group(db, "Customers")
     add(name="Inside", group_id=1)

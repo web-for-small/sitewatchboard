@@ -133,7 +133,7 @@ class Board:
         worst = self.worst(alerts)
         state = "na" if paused else "bad" if "bad" in (worst, live[0]) else "warn" if "warn" in (worst, live[0]) else "ok" if m["status"] == "up" else "na"
         view = {"m": m, "id": m["id"], "name": m["name"], "url": m["url"], "state": state, "live": live, "rec": rec, "days": days, "uptime": pct, "paused": paused,
-                "strip": self.strip(days), "spark": self.spark(values), "current": m["last_ms"] if m["last_ok"] else None, "busy": self.engine.busy(m["id"]), "history": history[:14],
+                "strip": self.strip(days), "spark": self.spark(values), "current": m["last_ms"] if m["last_ok"] else None, "busy": self.engine.busy(m["id"]), "history": [(day, r, rules.php_errors(r, None)) for day, r in history[:14]],
                 "cells": self.cells(m, rec, alerts, paused), "alarms": [a for a in alerts if a["css"] != "info"], "infos": [a for a in alerts if a["css"] == "info"], "serious": m["status"] == "down" or any(a["css"] != "info" and not a["seen"] for a in alerts), "points": points,
                 "updates": sum(len(get(rec, "wp", k) or []) for k in ("plugins_to_update", "themes_to_update")) + (get(rec, "wp", "core_updates") or 0) if rec else 0,
                 "speed": get(rec, "psi", "mobile", "score"), "attention": [], "secret_missing": m["source"] == "plugin" and not m["secret"]}
@@ -160,7 +160,7 @@ class Board:
         else:
             update = updates_text(rec)
             out.append(("WordPress", wp.get("version") or "?", update or "up to date", self.colour(alerts, "WordPress"), update))
-        fatal, errors, server = rec.get("php_fatals") or 0, rec.get("php_errors") or 0, get(rec, "log", "http_5xx") or 0
+        fatal, errors, server = rec.get("php_fatals") or 0, rules.php_errors(rec, None) or 0, get(rec, "log", "http_5xx") or 0
         if "php_errors" not in rec and not rec.get("log"):
             out.append(("Errors", "-", "", "na", "PHP writes no error log we can read" if wp else "Needs the WordPress connection"))
         else:
@@ -227,8 +227,9 @@ class Board:
             out.append(("Traffic yesterday", [("Requests", log.get("requests")), ("Data", unit(log.get("mb"), "MB")), ("4xx / 5xx", f"{log.get('http_4xx')} / {log.get('http_5xx')}"),
                                               ("Login attempts", auth.get("login_posts")), ("Successful logins", auth.get("login_ok")), ("Sign-up attempts", auth.get("register_posts")), ("Blocked sign-ups", auth.get("register_blocked")),
                                               ("Different addresses", auth.get("unique_ips"))]))
-        if rec.get("php_error_groups"):
-            out.append(("PHP errors yesterday", [(g["msg"], f"{g['n']}×") for g in rec["php_error_groups"]]))
+        for title, notes in (("PHP errors yesterday", False), ("Notes in the PHP error log yesterday", True)):
+            if rows := [(g["msg"], f"{g['n']}×") for g in rec.get("php_error_groups") or [] if rules.is_note(g) == notes]:
+                out.append((title, rows))
         speed = rec.get("psi") or {}
         out.append(("Homepage", [("Answer", web.get("error") or f"HTTP {web.get('status')}"), ("First byte", unit(web.get("ttfb_ms"), "ms")), ("Full HTML", unit(web.get("total_ms"), "ms")),
                                  ("HTML size", unit(web.get("html_kb"), "KB")), ("Server", web.get("server") or "-"), ("Cache", web.get("cache") or "-")]))

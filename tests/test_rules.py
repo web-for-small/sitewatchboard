@@ -59,6 +59,18 @@ def test_blocked_sign_ups_are_a_value_of_their_own():
     assert value("signups") is None and value("signups_blocked") is None
 
 
+def test_notes_of_plugins_are_not_php_errors():
+    line = lambda msg, n, fatal=False: {"msg": msg, "n": n, "fatal": fatal}
+    note, warning = line("Payment gateway with handle 'x' has been deactivated in Cart and Checkout blocks", 34), line("PHP Warning:  Cannot modify header information", 4)
+    values = lambda record: tuple(rules.METRICS[code].read(record, {}) for code in ("php_errors", "log_notes", "php_fatals"))
+    shop = {"php_errors": 38, "php_fatals": 0, "php_error_groups": [note, warning]}
+    assert values(shop) == (4, 34, 0) and found(shop) == {}
+    shop = {"php_errors": 40, "php_fatals": 1, "php_error_groups": [line("Something of a plugin: Fatal error", 1, True), note, warning, line("WordPress database error Lost connection for query SELECT 1", 1)]}
+    assert values(shop) == (6, 34, 1) and found(shop) == {"fatal": "warning", "php": "info"}
+    assert values({"php_errors": 7}) == (7, 0, None) and values({"php_errors": 1, "php_error_groups": [note]})[0] == 0
+    assert values({}) == (None, None, None) and values({"php_error_groups": [note]}) == (None, None, None)
+
+
 def test_changes_since_yesterday():
     today, before = {"http": {"spam_words": 5}, "psi": {"mobile": {"score": 80}}}, {"http": {"spam_words": 1}, "psi": {"mobile": {"score": 95}}}
     assert found(today, before) == {"spam": "critical", "speed": "warning"} and found(today) == {}

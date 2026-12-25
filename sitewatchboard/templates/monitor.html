@@ -20,7 +20,7 @@
 {% if m.kind == "site" %}{{ ui.site_detail(s) }}
 {% if s.history %}<h2>Last {{ s.history|length }} health check{{ "s" if s.history|length != 1 }}</h2>
 <div class="scroll"><table class="inc"><tr><th>Day</th><th>Uptime</th><th>Response</th><th>Speed</th><th>PHP errors</th><th>Updates waiting</th><th>SSL days</th></tr>
-{% for day, r in s.history %}<tr><td>{{ day }}</td><td>{{ r.uptime_24h ~ "%" if r.uptime_24h is not none else "-" }}</td><td>{{ r.resp_24h ~ " ms" if r.resp_24h is not none else "-" }}</td><td>{{ (r.psi or {}).get("mobile", {}).get("score", "-") }}</td><td>{{ r.get("php_errors", "-") }}</td><td>{{ (r.updates_waiting|length) + (1 if (r.wp or {}).core_updates else 0) if r.wp else "-" }}</td><td>{{ r.tls_days if r.tls_days is not none else "-" }}</td></tr>{% endfor %}
+{% for day, r, errors in s.history %}<tr><td>{{ day }}</td><td>{{ r.uptime_24h ~ "%" if r.uptime_24h is not none else "-" }}</td><td>{{ r.resp_24h ~ " ms" if r.resp_24h is not none else "-" }}</td><td>{{ (r.psi or {}).get("mobile", {}).get("score", "-") }}</td><td>{{ errors if errors is not none else "-" }}</td><td>{{ (r.updates_waiting|length) + (1 if (r.wp or {}).core_updates else 0) if r.wp else "-" }}</td><td>{{ r.tls_days if r.tls_days is not none else "-" }}</td></tr>{% endfor %}
 </table></div>{% endif %}
 {% else %}<div class="detail">{% if charts %}<div class="box wide charts">{% for title, svg, note in charts %}<figure><figcaption>{{ title }}</figcaption>{{ svg }}{% if note %}<small>{{ note }}</small>{% endif %}</figure>{% endfor %}</div>{% endif %}<div class="box"><h4>Now</h4>{{ ui.kv(s.rows) }}</div></div>{% endif %}
 <h2>Outages</h2>{{ ui.outage_table(outages, false) }}

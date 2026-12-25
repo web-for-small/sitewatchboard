@@ -4,6 +4,16 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.9.3 - 2026-12-25
+
+### Changed
+- The alert *PHP errors* counts only what PHP and the database wrote. Plugins also write their own notes into the PHP error log, for example WooCommerce about its payment blocks, and such a note is no error. Nothing changes for fatal errors.
+
+### New
+- These notes are kept as their own value: on the page of the website, in the history and the CSV file, and you can make your own alert for them.
+
+The WordPress plugin and the hosting script stay as they are.
+
 ## 1.9.2 - 2026-12-24
 
 ### Changed

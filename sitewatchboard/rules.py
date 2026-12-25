@@ -64,6 +64,20 @@ def signups(now, before):
     return None if tried is None else max(0, tried - (get(now, "log", "auth", "register_blocked") or 0))
 
 
+def is_note(group):
+    """Plugins also write their own notes into the PHP error log. Anything that PHP or the database wrote is an error."""
+    return not group.get("fatal") and not group["msg"].startswith(("PHP ", "WordPress database error"))
+
+
+def log_notes(now, before):
+    return None if now.get("php_errors") is None else sum(g["n"] for g in now.get("php_error_groups") or [] if is_note(g))
+
+
+def php_errors(now, before):
+    """Our connectors count every line of the log, and list the most frequent messages."""
+    return None if now.get("php_errors") is None else max(0, now["php_errors"] - log_notes(now, before))
+
+
 METRICS = {
     "uptime_24h": Metric("Uptime, last 24 hours", "%", path("uptime_24h"), "Availability"),
     "outages_7d": Metric("Outages in 7 days", "", path("outages_7d"), "Availability"),
@@ -96,7 +110,8 @@ METRICS = {
     "folder_mb": Metric("Size of the website folder", "MB", path("wp", "folder_mb"), "WordPress", True),
     "mails_failed": Metric("Emails not sent yesterday", "", path("wp", "mails_failed"), "Errors and traffic", True),
     "php_fatals": Metric("Fatal PHP errors yesterday", "", path("php_fatals"), "Errors and traffic", True),
-    "php_errors": Metric("PHP errors yesterday", "", path("php_errors"), "Errors and traffic", True),
+    "php_errors": Metric("PHP errors yesterday", "", php_errors, "Errors and traffic", True),
+    "log_notes": Metric("Notes of plugins in the PHP error log yesterday", "", log_notes, "Errors and traffic", True),
     "http_5xx": Metric("Server errors (5xx) yesterday", "", path("log", "http_5xx"), "Errors and traffic", True),
     "http_4xx": Metric("Missing pages and refusals (4xx) yesterday", "", path("log", "http_4xx"), "Errors and traffic", True),
     "requests": Metric("Requests yesterday", "", path("log", "requests"), "Errors and traffic", True),
