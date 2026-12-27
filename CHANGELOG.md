@@ -4,6 +4,13 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.10.1 - 2026-12-27
+
+### Changed
+- While a website or a server port is down, it is checked every 30 seconds until it works again, and not only at its normal interval. The end of an outage and its length are now right to about half a minute, and the message that it works again comes sooner.
+
+The WordPress plugin and the hosting script stay as they are.
+
 ## 1.10.0 - 2026-12-27
 
 ### New

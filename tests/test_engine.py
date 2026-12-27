@@ -93,12 +93,15 @@ def test_tick_follows_the_interval(engine, db, add, site, monkeypatch):
     assert len(seen) == 1
     engine.tick(now + 300)
     assert len(seen) == 2
-    db.run("UPDATE monitors SET status='pending'")
-    engine.tick(now + 31)
-    assert len(seen) == 3
+    for n, status in enumerate(("pending", "down"), 3):         # quicker until it works again, so the end of an outage is known well
+        db.run("UPDATE monitors SET status=?", (status,))
+        engine.tick(now + 29)
+        assert len(seen) == n - 1
+        engine.tick(now + 31)
+        assert len(seen) == n
     engine.set_state(m["id"], "paused")
     engine.tick(now + 9999)
-    assert len(seen) == 3 and engine.healthy()
+    assert len(seen) == 4 and engine.healthy()
 
 
 def test_pause_closes_the_outage_and_ignores_late_results(engine, db, add, channel):

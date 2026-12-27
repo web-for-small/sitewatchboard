@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import acks, health, history, links, mailbox, maintenance, net, notify, rules
 from .usage import Usage
 
-RETRY_S = 30                    # a failed check is repeated after this many seconds
+RETRY_S = 30                    # after a failed check, and until the website or server works again, it is checked this often
 PRIORITY = {"critical": 5, "warning": 4, "info": 2}
 PAGES_S = 900                   # important pages of a website are opened this often
 MAIL_WAIT = 3600                # a test email that is not there after this time is lost
@@ -132,7 +132,7 @@ class Engine:
         now = now or time.time()
         self.usage.sample()
         for m in self.db.all("SELECT * FROM monitors WHERE state='active' AND kind IN ('site', 'port')"):
-            wait = min(RETRY_S, m["interval_s"]) if m["status"] == "pending" else m["interval_s"]
+            wait = min(RETRY_S, m["interval_s"]) if m["status"] in ("pending", "down") else m["interval_s"]
             if now >= (m["last_check"] or 0) + wait and now >= self.hold.get(("up", m["id"]), 0):
                 self._submit(self.checks, self.running, ("up", m["id"]), self.run_check, m["id"])
             if m["pages"] != "[]" and m["status"] == "up" and now >= self.next_pages.get(m["id"], 0):
