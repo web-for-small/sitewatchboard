@@ -4,6 +4,11 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.9.4 - 2026-12-27
+
+### Changed
+- The alert *Old PHP version* now starts below PHP 8.3. PHP 8.2 gets no security updates after 31 December 2026. If you changed this alert yourself, your own limit stays.
+
 ## 1.9.3 - 2026-12-25
 
 ### Changed

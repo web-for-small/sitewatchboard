@@ -40,6 +40,7 @@ def test_a_healthy_website_has_no_alerts():
     ({"wp": {"core_updates": 1, "core_update_type": "major"}, "core_waiting_days": 13}, {"core-new": "info"}), ({"wp": {"core_updates": 1, "core_update_type": "major"}, "core_waiting_days": 14}, {"core-major": "warning"}),
     ({"updates_waiting": {"plugin:a": 2}}, {"updates-new": "info"}), ({"updates_waiting": {"plugin:a": 3}}, {"updates": "warning"}),
     ({"wp": {"php": "8.1.30", "cron_overdue": 5, "new_users": 5, "autoload_kb": 1000}}, {"php-old": "info", "cron": "info", "new-users": "info", "autoload": "info"}),
+    ({"wp": {"php": "8.2.37"}}, {"php-old": "info"}), ({"wp": {"php": "8.3.0"}}, {}),
     ({"php_fatals": 1, "php_errors": 5, "log": {"http_5xx": 20}}, {"fatal": "warning", "5xx": "warning", "php": "info"}),
     ({"log": {"auth": {"login_posts": 50, "register_posts": 50}}}, {"logins": "info"}), ({"wp": {"registration_open": True}, "log": {"auth": {"register_posts": 50}}}, {"signups": "info"}),
     ({"wp": {"registration_open": True}, "log": {"auth": {"register_posts": 231, "register_blocked": 228}}}, {}),

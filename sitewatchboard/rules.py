@@ -205,7 +205,7 @@ ALERTS = [
     Alert("updates-new", "Plugin or theme updates available", "info", "WordPress", "update_days", "above", 1, waiting),
     Alert("hidden", "Hidden from search engines", "warning", "WordPress", inside=True,
           event=lambda now, before: "WordPress asks Google and other search engines not to show this website" if get(now, "wp", "search_hidden") else None),
-    Alert("php-old", "Old PHP version", "info", "WordPress", "php", "below", 8.2, "PHP {n} is old and gets no security updates"),
+    Alert("php-old", "Old PHP version", "info", "WordPress", "php", "below", 8.3, "PHP {n} is old and gets no security updates"),
     Alert("cron", "WordPress tasks are stuck", "info", "WordPress", "cron", "above", 5, "{n} scheduled WordPress tasks overdue"),
     Alert("autoload", "Too many autoloaded options", "info", "WordPress", "autoload_kb", "above", 1000, "{n} KB of options are loaded on every page"),
     Alert("no-data", "No data from inside WordPress", "info", "WordPress", event=lambda now, before: now.get("plugin_error") or now.get("ssh_error")),
