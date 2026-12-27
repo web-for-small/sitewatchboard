@@ -20,12 +20,20 @@ Website monitoring you host yourself. One dashboard shows whether your websites 
 - Google PageSpeed (needs your own free key)
 - Mail records that protect against fake emails (SPF, DMARC)
 - Security headers, spam words on the homepage, spam blacklists
+- Whether the contact form is still on its page
+
+**Every website, once a week**
+- Broken links and pictures, also links to other websites
+
+**Pages that must work, every 15 minutes**
+- Up to 10 pages per website that you choose, for example the checkout
 
 **WordPress websites, if you connect them**
 - Waiting updates, changed WordPress and plugin files, PHP files between the uploads
 - Plugins that were abandoned or removed from wordpress.org
 - PHP errors, failed emails, logins, new users, size of the database and the website folder
 - Whether the website is hidden from Google by mistake
+- Whether emails of the website arrive, with a test email once a week
 - Visits, server errors and disk use, if your hosting sends reports
 
 **Backups and scheduled jobs**
@@ -116,6 +124,24 @@ Click the title of a group or section to fold it. Your browser remembers that. A
 
 Press *Acknowledge* when you have seen a message. It folds away and sends no more reminders. It returns when it gets worse, when it comes back after being solved, or after some time: 30 days for information, 7 days for everything else.
 
+### Planned maintenance
+
+Do you update a server, or does your hosting work every Sunday night? Add the time under *Settings > Planned maintenance*, for everything, a group or one website. There are no alarms in this time, and failures do not count as downtime. If something still does not work afterwards, the alarm comes then.
+
+## Links, pages and forms
+
+**Broken links** need no setup. The check opens at most 100 pages and 1,000 links per website, slowly, one after the other on your own website. It never logs in, puts nothing into a shopping cart and sends no forms. A link counts as broken when it failed on two different days. Some websites, such as LinkedIn, refuse every program: these links are listed as *could not be checked*.
+
+**Important pages** and the **page with the contact form** are under *More options* when you edit a website.
+
+**The test email** shows whether messages from a contact form can reach you. It needs the WordPress plugin, version 1.2.0 or newer, and a mailbox that SiteWatchBoard can read (IMAP with SSL). Make a new mailbox only for this, at another provider than your hosting, and enter it under *Settings > Test mailbox*. Then switch on *Send a test email once a week* for the website. The email is sent the same way as all emails of WordPress, but the form itself is not filled in.
+
+## Monthly reports
+
+*Reports* shows one page per website and month, to print or save as a PDF: uptime, outages, installed updates, backups, security, speed, links and forms. You can add your own words about what you did. Write your name or company for the last line under *Settings*. Choose a backup job when you edit the website, and the report counts the days with a finished backup.
+
+Limited users can open the reports of their own websites. Nothing is sent to customers by itself.
+
 ## What is measured and how long it is kept
 
 Under *Settings > Choose measurements* you can switch off anything you do not need, for example DMARC or spam blacklists. It is then not checked, not shown and causes no alerts. To switch something off for one website only, edit that website.
@@ -137,7 +163,7 @@ Turn on two-step login under *My login*. You can require it for everybody under 
 
 ## Connect WordPress
 
-**Any hosting:** choose *With our plugin* when you add or edit the website. Download the plugin there (it is also on the page of every [release](https://github.com/web-for-small/sitewatchboard/releases)), install it in WordPress, and copy the secret from *Settings > SiteWatchBoard*. Nobody can change anything through the plugin. It is not in the plugin directory of WordPress, so it does not update itself: SiteWatchBoard tells you when there is a new version. Upload it the same way.
+**Any hosting:** choose *With our plugin* when you add or edit the website. Download the plugin there (it is also on the page of every [release](https://github.com/web-for-small/sitewatchboard/releases)), install it in WordPress, and copy the secret from *Settings > SiteWatchBoard*. Nobody can change anything through the plugin. The only thing it does on request is sending the test email, with fixed words and at most 10 times a day. It is not in the plugin directory of WordPress, so it does not update itself: SiteWatchBoard tells you when there is a new version. Upload it the same way.
 
 **Reports from your hosting:** open *Hosting* and add the account. You get a small script and a line for a cron job. The hosting then sends its figures once a day: disk use, visits, server errors and login attempts, and WordPress details too if WP-CLI is there. SiteWatchBoard needs no login to your hosting. The script finds the websites of a cPanel account by itself. On other Linux servers you write them into the script.
 
@@ -173,7 +199,7 @@ These go into `.env`. All are optional.
 - **Move to another server:** *Settings* has an export and import of your list. To move the history and users too, stop the app and copy the `data` volume.
 - **If this server itself dies**, it cannot tell you. Put a free check from a service such as [healthchecks.io](https://healthchecks.io) under *Settings > Outside watchdog address*.
 - One language (English) and no public status page for now.
-- It sends no usage data. It contacts your websites, DNS, domain registries (rdap.org and whois), two spam blacklists, your alert service, and Google if you add a key. The WordPress plugin asks wordpress.org about updates, official files and abandoned plugins.
+- It sends no usage data. It contacts your websites and the websites they link to, your test mailbox if you add one, DNS, domain registries (rdap.org and whois), two spam blacklists, your alert service, and Google if you add a key. The WordPress plugin asks wordpress.org about updates, official files and abandoned plugins.
 
 ## Help and changes
 

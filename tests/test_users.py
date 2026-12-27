@@ -68,7 +68,7 @@ def test_every_other_page_is_closed_for_limited_people(app, person, world):
         if rule.endpoint in accounts.LIMITED | {"static", "push", "healthz", "hosting_report"}:
             continue
         path = rule.rule
-        for part, value in (("<int:monitor_id>", "1"), ("<int:channel_id>", "1"), ("<int:connection_id>", "1"), ("<int:user_id>", "1"), ("<action>", "delete"), ("<name>", "site-metrics.php"), ("<code>", "tls")):
+        for part, value in (("<int:monitor_id>", "1"), ("<int:channel_id>", "1"), ("<int:connection_id>", "1"), ("<int:user_id>", "1"), ("<int:window_id>", "1"), ("<action>", "delete"), ("<name>", "site-metrics.php"), ("<code>", "tls")):
             path = path.replace(part, value)
         assert "<" not in path
         for method in rule.methods & {"GET", "POST"}:

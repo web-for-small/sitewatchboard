@@ -25,14 +25,18 @@ def queue(con, monitor_id, items, build):
 
     `items`: tuples that start with (code, severity). `build` gets the ones for this channel and returns the message
     or None. People only hear about what they may see; hosting accounts (monitor_id 0) are for administrators."""
-    now = time.time()
     rows = con.execute("""SELECT c.* FROM channels c JOIN users u ON u.id = c.user_id WHERE c.enabled=1 AND (u.role='admin' OR (? != 0 AND
                           (u.all_monitors=1 OR EXISTS (SELECT 1 FROM user_monitors x WHERE x.user_id=u.id AND x.monitor_id=?))))""", (monitor_id, monitor_id)).fetchall()
     for channel in rows:
         chosen = [i for i in items if wants(channel, *i[:2])]
         message = build(chosen) if chosen else None
         if message:
-            con.execute("INSERT INTO outbox (channel_id, message, created, next_try) VALUES (?, ?, ?, ?)", (channel["id"], json.dumps(message), now, now))
+            add(con, channel["id"], message)
+
+
+def add(con, channel_id, message):
+    now = time.time()
+    con.execute("INSERT INTO outbox (channel_id, message, created, next_try) VALUES (?, ?, ?, ?)", (channel_id, json.dumps(message), now, now))
 
 
 def one_line(text):

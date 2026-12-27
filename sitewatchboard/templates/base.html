@@ -21,6 +21,7 @@
 <nav>
 {% if me.admin %}<a class="btn primary" href="{{ url_for('monitor_new') }}">Add website</a>{% endif %}
 <a href="{{ url_for('index') }}">Dashboard</a>
+<a href="{{ url_for('report_list') }}">Reports</a>
 {% if me.admin %}
 <a href="{{ url_for('alerts') }}">Alerts</a>
 <a href="{{ url_for('hosting') }}">Hosting</a>

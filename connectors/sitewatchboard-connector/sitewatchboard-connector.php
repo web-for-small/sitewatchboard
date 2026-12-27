@@ -3,7 +3,7 @@
  * Plugin Name:       SiteWatchBoard Connector
  * Plugin URI:        https://github.com/web-for-small/sitewatchboard
  * Description:       Lets your own SiteWatchBoard read the health of this website: versions, waiting updates, PHP errors, logins, failed emails and changed files. Nobody can change anything through it.
- * Version:           1.1.0
+ * Version:           1.2.0
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            WebForSmall
@@ -11,6 +11,8 @@
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  *
  * Endpoint: POST /wp-json/sitewatchboard/v1/health
+ *           POST /wp-json/sitewatchboard/v1/mail-test sends one test email with fixed words, at most 10 a day. SiteWatchBoard
+ *           only asks for it when the test is switched on there. The signature also covers the address it goes to.
  * Secret:   made on activation and shown under Settings > SiteWatchBoard. To keep it out of the database, put
  *           define( 'SITEWATCHBOARD_SECRET', '<at least 32 characters>' ); in wp-config.php instead.
  * Optional: define( 'SITEWATCHBOARD_IPS', '203.0.113.5,2001:db8::5' ); only these addresses may ask.
@@ -29,7 +31,9 @@ final class SiteWatchBoard_Connector {
 
 	const NS      = 'sitewatchboard/v1';
 	const ROUTE   = '/sitewatchboard/v1/health';
-	const VERSION = '1.1.0';
+	const VERSION = '1.2.0';
+	const MAIL_ROUTE = '/sitewatchboard/v1/mail-test';
+	const MAILS   = 10;       // test emails per day
 	const SCHEMA  = 1;
 	const SKEW    = 120;      // seconds
 	const MAX_BAD = 20;       // failed attempts per IP per minute before everything from that IP is refused
@@ -162,7 +166,7 @@ final class SiteWatchBoard_Connector {
 		}
 		echo '<p>Copy this secret into SiteWatchBoard: Edit website &gt; WordPress details &gt; With our plugin.</p>';
 		echo '<p><input type="text" class="large-text code" readonly onfocus="this.select()" value="' . esc_attr( self::secret() ) . '"></p>';
-		echo '<p>It only allows reading health information. Nobody can change anything on this website with it. The plugin counts logins and emails that could not be sent, as plain numbers without names or addresses.</p>';
+		echo '<p>It only allows reading health information and sending a test email with fixed words. Nobody can change anything on this website with it. The plugin counts logins and emails that could not be sent, as plain numbers without names or addresses.</p>';
 		echo '<form method="post">';
 		wp_nonce_field( 'swb_new_secret' );
 		echo '<p><button class="button" name="swb_new_secret" value="1">Make a new secret</button></p></form></div>';
@@ -180,6 +184,16 @@ final class SiteWatchBoard_Connector {
 				'methods'             => 'POST',
 				'callback'            => array( __CLASS__, 'health' ),
 				'permission_callback' => array( __CLASS__, 'authorize' ),
+				'show_in_index'       => false,
+			)
+		);
+		register_rest_route(
+			self::NS,
+			'/mail-test',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'mail_test' ),
+				'permission_callback' => array( __CLASS__, 'authorize_mail' ),
 				'show_in_index'       => false,
 			)
 		);
@@ -207,12 +221,20 @@ final class SiteWatchBoard_Connector {
 	/** WordPress asks twice per request (the second time for the Allow header), but a signature works only once. */
 	public static function authorize( WP_REST_Request $req ) {
 		if ( null === self::$verdict || self::$verdict[0] !== $req ) {
-			self::$verdict = array( $req, self::check( $req ) );
+			self::$verdict = array( $req, self::check( $req, self::ROUTE ) );
 		}
 		return self::$verdict[1];
 	}
 
-	private static function check( WP_REST_Request $req ) {
+	public static function authorize_mail( WP_REST_Request $req ) {
+		if ( null === self::$verdict || self::$verdict[0] !== $req ) {
+			self::$verdict = array( $req, self::check( $req, self::MAIL_ROUTE . "\n" . $req->get_body() ) );
+		}
+		return self::$verdict[1];
+	}
+
+	/** $what: the route, and everything else the signature has to cover. */
+	private static function check( WP_REST_Request $req, $what ) {
 		$ip      = self::client_ip();
 		$bad_key = 'swb_con_bad_' . md5( $ip . floor( time() / 60 ) );
 		$bad     = (int) get_transient( $bad_key );
@@ -239,7 +261,7 @@ final class SiteWatchBoard_Connector {
 		if ( abs( time() - (int) $t ) > self::SKEW ) {
 			return $fail();
 		}
-		$expected = hash_hmac( 'sha256', $t . "\n" . 'POST' . "\n" . self::ROUTE, self::secret() );
+		$expected = hash_hmac( 'sha256', $t . "\n" . 'POST' . "\n" . $what, self::secret() );
 		if ( ! hash_equals( $expected, $sig ) ) {
 			return $fail();
 		}
@@ -252,10 +274,8 @@ final class SiteWatchBoard_Connector {
 		return true;
 	}
 
-	/* ------------------------------------------------------------- payload */
-
-	public static function health( WP_REST_Request $req ) {
-		// Never let a page cache store or serve this.
+	/** Never let a page cache store or serve an answer. */
+	private static function no_cache() {
 		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
 			define( 'DONOTCACHEPAGE', true );
 		}
@@ -263,6 +283,46 @@ final class SiteWatchBoard_Connector {
 		nocache_headers();
 		header( 'Cache-Control: no-store, max-age=0' );
 		header( 'X-Robots-Tag: noindex' );
+	}
+
+	/* ---------------------------------------------------------- test email */
+
+	/** Sends one email the way the forms of this website do, with fixed words and a code. SiteWatchBoard looks for the code in its mailbox. */
+	public static function mail_test( WP_REST_Request $req ) {
+		self::no_cache();
+		$d    = json_decode( $req->get_body(), true );
+		$to   = is_array( $d ) && isset( $d['to'] ) && is_string( $d['to'] ) ? $d['to'] : '';
+		$code = is_array( $d ) && isset( $d['code'] ) && is_string( $d['code'] ) ? $d['code'] : '';
+		if ( ! is_email( $to ) || ! preg_match( '/^[0-9a-f]{16}$/D', $code ) ) {
+			return new WP_Error( 'swb_wrong', 'Wrong address or code.', array( 'status' => 400 ) );
+		}
+		$key  = 'swb_con_mails_' . gmdate( 'Ymd' );
+		$sent = (int) get_transient( $key );
+		if ( $sent >= self::MAILS ) {
+			return self::deny( 429 );
+		}
+		set_transient( $key, $sent + 1, DAY_IN_SECONDS );
+		$why    = '';
+		$listen = function ( $e ) use ( &$why ) {
+			$why = $e->get_error_message();
+		};
+		remove_action( 'wp_mail_failed', array( __CLASS__, 'mail_failed' ) ); // it is not an email of a visitor
+		add_action( 'wp_mail_failed', $listen );
+		try {
+			$ok = (bool) wp_mail( $to, 'SiteWatchBoard test ' . $code, "This email shows that the forms of this website can send emails:\n" . home_url( '/' ) . "\n\nYou can delete it." );
+		} catch ( \Throwable $e ) {
+			$ok  = false;
+			$why = $e->getMessage();
+		}
+		remove_action( 'wp_mail_failed', $listen );
+		add_action( 'wp_mail_failed', array( __CLASS__, 'mail_failed' ) );
+		return rest_ensure_response( array( 'sent' => $ok, 'error' => $ok ? '' : substr( (string) $why, 0, 200 ) ) );
+	}
+
+	/* ------------------------------------------------------------- payload */
+
+	public static function health( WP_REST_Request $req ) {
+		self::no_cache();
 
 		if ( function_exists( 'set_time_limit' ) ) {
 			@set_time_limit( 120 ); // phpcs:ignore WordPress.PHP

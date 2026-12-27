@@ -17,7 +17,7 @@ VALUES = {code: m for code, m in rules.METRICS.items() if m.where == "site" and 
 # which values belong to which measurement; needed for old monthly averages, where the full record is gone
 HIDES = {"tls": ["tls_days"], "domain": ["domain_days"], "speed": ["speed", "speed_desktop", "lcp", "cls", "tbt", "page_kb"], "homepage": ["ttfb"], "headers": ["headers"], "core": ["core_days"],
          "updates": ["update_days"], "php": ["php"], "plugins": ["plugins"], "users": ["new_users", "admins"], "cron": ["cron"], "mails": ["mails_failed"], "plugin_files": ["uploads_php"], "folder": ["folder_mb"], "database": ["db_mb", "autoload_kb"], "php_errors": ["php_fatals", "php_errors", "log_notes"],
-         "5xx": ["http_5xx"], "traffic": ["requests", "traffic_mb", "http_4xx"], "logins": ["logins", "logins_ok", "signups", "signups_blocked"]}
+         "5xx": ["http_5xx"], "traffic": ["requests", "traffic_mb", "http_4xx"], "logins": ["logins", "logins_ok", "signups", "signups_blocked"], "links": ["links_broken"]}
 
 
 def add(con, monitor_id, day, now, ok, ms):
@@ -87,6 +87,7 @@ def cleanup(db, now=None):
         limit = dt.date.fromisoformat(db.day(now - keep["keep_days"] * 86400)).strftime("%Y-%m")       # this month is not over the limit completely
         for r in con.execute("SELECT DISTINCT monitor_id, substr(day, 1, 7) AS month FROM (SELECT monitor_id, day FROM uptime UNION SELECT monitor_id, day FROM daily) WHERE substr(day, 1, 7) < ?", (limit,)).fetchall():
             _month(con, r["monitor_id"], r["month"])
+        con.execute("DELETE FROM maintenance WHERE repeat='' AND ends < ?", (now - keep["keep_days"] * 86400,))
         con.execute("DELETE FROM outages WHERE ended IS NOT NULL AND ended < ?", (now - keep["keep_days"] * 86400,))
 
 

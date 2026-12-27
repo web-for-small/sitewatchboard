@@ -4,6 +4,21 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.10.0 - 2026-12-27
+
+### New
+- **Broken links.** Once a week SiteWatchBoard walks through each website, at most 100 pages and 1,000 links, and opens every link and picture on them, also those to other websites. A link counts as broken when it failed on two different days. The page of the website shows what is wrong and on which page the link is. You can start the check there yourself.
+- **Important pages.** Name up to 10 pages of a website, for example the checkout, and a text that must be on them. They are opened every 15 minutes and have their own alarm.
+- **Contact form.** Name the page with the contact form, and an alert comes when the form is missing there. Websites with the plugin can also send a test email once a week to a mailbox you choose under *Settings > Test mailbox*. You hear about it when the email does not arrive or lands in the spam folder.
+- **Monthly report.** One page per website to print or save as a PDF: uptime, outages, installed updates, backups, security, speed, links and forms, and your own words about what you did. Limited users can open the reports of their websites. A message on the first day of the month is possible, choose *Monthly reports are ready* under *Notifications*.
+- **Planned maintenance.** For everything, a group or one website; once, every day or every week. In this time there are no alarms, and failures do not count as downtime. If something still does not work afterwards, the alarm comes then.
+
+### Changed
+- The dashboard renews its numbers without loading the whole page again. It now also does so while a website is unfolded, and at once when you come back from another tab or app. When the monitor cannot be reached, the page says that its numbers are old.
+- While something is down, the box *Alerts* no longer says that nothing needs attention. Outages are at the top of the page, everything else is under *Alerts*.
+
+The test email needs version 1.2.0 of the WordPress plugin. Everything else works with the older one. The hosting script stays as it is.
+
 ## 1.9.4 - 2026-12-27
 
 ### Changed

@@ -18,7 +18,7 @@ def test_the_list_is_sound():
     codes = [a.code for a in rules.ALERTS]
     assert len(codes) == len(set(codes)) and {a.severity for a in rules.ALERTS} == set(rules.SEVERITIES)
     for a in rules.ALERTS:
-        assert a.metric in rules.METRICS if a.metric else a.event or a.code.startswith("down"), a.code
+        assert a.metric in rules.METRICS if a.metric else a.event or a.code.startswith("down") or a.code in ("page", "report"), a.code
         assert not a.metric or (a.op in rules.OPS and a.limit is not None and a.text and rules.METRICS[a.metric].where == a.where), a.code
 
 
@@ -48,7 +48,9 @@ def test_a_healthy_website_has_no_alerts():
     ({"wp": {"logins_failed": 45, "logins_ok": 5}}, {"logins": "info"}), ({"wp": {"logins_failed": 50}}, {}), ({"wp": {"mails_failed": 1, "errors_shown": True}}, {"mails": "warning", "errors-shown": "info"}),
     ({"wp": {"plugins_changed": ["a"], "uploads_php": 1}}, {"plugin-files": "critical", "uploads-php": "warning"}), ({"wp": {"plugins_changed": [], "plugins_closed": [], "plugins_old": [], "uploads_php": 0, "mails_failed": 0, "search_hidden": False, "errors_shown": False}}, {}),
     ({"wp": {"plugins_closed": ["a"], "plugins_old": ["b"], "search_hidden": True}}, {"plugin-closed": "warning", "plugin-old": "info", "hidden": "warning"}),
-    ({"psi": {"mobile": {"score": 49, "page_kb": 5000}}}, {"speed-low": "info", "heavy": "info"}), ({"plugin_error": "x"}, {"no-data": "info"}), ({"ssh_error": "x"}, {"no-data": "info"})])
+    ({"psi": {"mobile": {"score": 49, "page_kb": 5000}}}, {"speed-low": "info", "heavy": "info"}), ({"plugin_error": "x"}, {"no-data": "info"}), ({"ssh_error": "x"}, {"no-data": "info"}),
+    ({"links": {"broken": 0, "once": 4}}, {}), ({"links": {"broken": 1}}, {"links": "info"}), ({"form": {"problem": ""}}, {}), ({"form": {"problem": "gone"}}, {"form": "warning"}),
+    ({"mail_test": {"state": "lost", "fails": 1}}, {}), ({"mail_test": {"state": "not sent", "why": "x", "fails": 2}}, {"mail-lost": "warning"}), ({"mail_test": {"state": "spam", "fails": 0}}, {"mail-spam": "info"})])
 def test_every_built_in_alert(record, expected):
     assert found(record) == expected
 

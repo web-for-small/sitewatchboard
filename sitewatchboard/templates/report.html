@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block title %}{{ m.name|replace("★", "")|trim }} · {{ r.title }}{% endblock %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<div class="screen"><p class="crumb"><a href="{{ url_for('report_list', month=r.month) }}">← Monthly reports</a></p>
+<form method="get" class="filter"><label>Month <select name="month">{% for x, name in months %}<option value="{{ x }}"{{ " selected" if x == r.month }}>{{ name }}</option>{% endfor %}</select></label><button class="btn">Show</button><button type="button" class="btn primary" data-print hidden>Print or save as PDF</button></form>
+{% if r.partial %}<p class="quiet">This month is not over yet.</p>{% endif %}</div>
+<article class="report">
+<header><h1>Website report</h1><p>{{ r.title }}{{ ", so far" if r.partial }}</p></header>
+<h2>{{ m.name|replace("★", "")|trim }}</h2><p class="addr">{{ m.url }}</p>
+<div class="facts"><div><b>{{ "%.2f%%"|format(r.uptime) if r.uptime is not none else "-" }}</b>online</div><div><b>{{ r.outages|length }}</b>outage{{ "s" if r.outages|length != 1 }}</div>
+{% if r.updates is not none %}<div><b>{{ r.updates|length }}</b>update{{ "s" if r.updates|length != 1 }} installed</div>{% endif %}{% if r.backups %}<div><b>{{ r.backups }}</b>days with a backup</div>{% endif %}</div>
+{% if r.note %}<section><h3>What we did</h3>{% for line in r.note.splitlines() %}<p>{{ line }}</p>{% endfor %}</section>{% endif %}
+{% for name, rows in r.sections %}<section><h3>{{ name }}</h3>{{ ui.kv(rows) }}
+{% if name == "Availability" and r.outages %}<table><tr><th>Outage</th><th>Lasted</th><th>Reason</th></tr>{% for a, b, c in r.outages %}<tr><td>{{ a }}</td><td>{{ b }}</td><td>{{ c }}</td></tr>{% endfor %}</table>{% endif %}
+{% if name == "WordPress" and r.updates %}<table><tr><th>Day</th><th>Updated</th></tr>{% for a, b in r.updates %}<tr><td>{{ a }}</td><td>{{ b }}</td></tr>{% endfor %}</table>{% endif %}</section>{% endfor %}
+<footer>{{ sender }} · {{ today }}</footer>
+</article>
+{% if me.admin %}<form method="post" action="{{ url_for('report_note', monitor_id=m.id) }}" class="form screen">{{ ui.csrf_field() }}<input type="hidden" name="month" value="{{ r.month }}">
+<label class="field"><span>What we did</span><textarea name="note" rows="4" maxlength="5000">{{ r.note }}</textarea><small>Shown at the top of this report, for example: New prices on the homepage.</small></label><div class="actions"><button class="btn">Save</button></div></form>{% endif %}
+{% endblock %}

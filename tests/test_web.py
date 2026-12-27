@@ -11,7 +11,7 @@ from sitewatchboard import forms, health
 from sitewatchboard.web import create_app
 
 USER = "SELECT * FROM users"
-PAGES = ["/account", "/users", "/users/new", "/", "/monitors/new", "/monitors/new?kind=push", "/monitors/new?kind=port", "/alerts", "/alerts/new", "/alerts/down/edit", "/alerts/tls/edit", "/notifications", "/notifications/new", "/notifications/new?type=ntfy", "/notifications/new?type=email", "/notifications/new?type=webhook", "/hosting", "/hosting/new", "/archive", "/settings"]
+PAGES = ["/account", "/users", "/users/new", "/", "/monitors/new", "/monitors/new?kind=push", "/monitors/new?kind=port", "/alerts", "/alerts/new", "/alerts/down/edit", "/alerts/tls/edit", "/notifications", "/notifications/new", "/notifications/new?type=ntfy", "/notifications/new?type=email", "/notifications/new?type=webhook", "/hosting", "/hosting/new", "/archive", "/settings", "/settings/mailbox", "/maintenance", "/reports"]
 
 
 def one(db, sql="SELECT * FROM monitors ORDER BY id DESC"):
@@ -378,6 +378,9 @@ def test_export_and_import(browser, db, add, tmp_path, engine):
     add("port", name="SSH")
     job = add("push", name="Backup")
     db.run("UPDATE monitors SET state='paused' WHERE id=?", (job["id"],))
+    db.run("UPDATE monitors SET backup_id=?, pages=?, contact_page='https://a.example/contact/', mail_test=1 WHERE id=1", (job["id"], '[{"url": "https://a.example/shop/", "text": "Basket"}]'))
+    more = "SELECT m.pages, m.contact_page, m.mail_test, b.name FROM monitors m LEFT JOIN monitors b ON b.id = m.backup_id ORDER BY m.id"
+    extras = [tuple(r) for r in db.all(more)]
     csrf = browser.token()
     plain = browser.client.post("/settings/export", data={"csrf": csrf}).get_data(as_text=True)
     full = browser.client.post("/settings/export", data={"csrf": csrf, "secrets": "on"}).get_data(as_text=True)
@@ -389,7 +392,7 @@ def test_export_and_import(browser, db, add, tmp_path, engine):
         db.run(f"DELETE FROM {table}")
     assert "4 added, 0 already here" in upload(full)
     after = [tuple(r) for r in db.all("SELECT kind, name, state, url, host, port, keyword, interval_s, source, skip, secret, docroot, group_id, connection_id, token FROM monitors ORDER BY id")]
-    assert before == after
+    assert before == after and [tuple(r) for r in db.all(more)] == extras and extras[0][1:] == ("https://a.example/contact/", 1, "Backup")
     for table in ("monitors", "groups", "connections"):
         db.run(f"DELETE FROM {table}")
     page = upload(plain)

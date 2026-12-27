@@ -1,15 +1,19 @@
 """Checks everything people type (or import) before it reaches the database."""
+import datetime as dt
 import json
 import math
 import re
 import secrets
 import time
+import urllib.parse
 
-from . import health, history, net, rules
+from . import health, history, maintenance, net, rules
 
 INTERVALS = {60: "1 minute", 120: "2 minutes", 300: "5 minutes", 600: "10 minutes", 1800: "30 minutes", 3600: "1 hour"}
 UNITS = {"minutes": 60, "hours": 3600, "days": 86400}
 FOLDER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$")
+LENGTHS = {30: "30 minutes", 60: "1 hour", 120: "2 hours", 240: "4 hours", 480: "8 hours", 1440: "1 day", 4320: "3 days", 10080: "1 week"}
+PAGES = 10          # important pages per website
 EMAIL = re.compile(r"^[^@\s<>,;]+@[^@\s<>,;]+$")
 
 
@@ -79,6 +83,34 @@ def skipped(data):
     return [k for k, flag in (("speed", "want_speed"), ("spf", "want_mail"), ("dmarc", "want_mail")) if flag in data and not on(data, flag)]
 
 
+def pages(data, base):
+    """Important pages as [{"url", "text"}]: one per line, with a text that must be on the page after the address. Also reads what is stored or exported."""
+    raw = data.get("pages") or ""
+    if isinstance(raw, str) and raw.startswith("["):
+        raw = json.loads(raw)
+    if isinstance(raw, str):
+        raw = [dict(zip(("url", "text"), line.split(None, 1))) for line in raw.splitlines() if line.strip()]
+    out = {}
+    for item in raw if isinstance(raw, list) else ():
+        if not isinstance(item, dict):
+            raise FormError("The important pages are damaged.")
+        url = on_site(text(item, "url", "Important page", 500), base)
+        out[url] = {"url": url, "text": text(item, "text", "Text on an important page", 200, required=False)}
+    if len(out) > PAGES:
+        raise FormError(f"At most {PAGES} important pages.")
+    return list(out.values())
+
+
+def page_lines(stored):
+    """The other way round, for the form."""
+    return "\n".join(f"{p['url']} {p['text']}".strip() for p in json.loads(stored)) if str(stored).startswith("[") else stored
+
+
+def on_site(value, base):
+    """An address, or only its end: /checkout/"""
+    return address(urllib.parse.urljoin(base, value) if value.startswith("/") else value)
+
+
 def keep(data):
     """How long results stay, in days."""
     out = {key: number(data, key, label, *history.KEEP[key]) for key, label in (("keep_checks", "Single checks"), ("keep_hours", "Averages per hour"))}
@@ -118,6 +150,12 @@ def monitor(db, data, kind, old=None):
                 out["logname"] = folder(text(data, "logname", "Log name", required=False), "Log name")
         if out["source"] != "plugin":
             out["secret"] = ""
+        out["pages"] = json.dumps(pages(data, out["url"]))
+        contact = text(data, "contact_page", "Page with the contact form", 500, required=False)
+        out["contact_page"] = on_site(contact, out["url"]) if contact else ""
+        out["mail_test"] = on(data, "mail_test") if out["source"] == "plugin" else 0
+        backup = whole(data.get("backup_id"))
+        out["backup_id"] = backup if db.one("SELECT 1 FROM monitors WHERE id=? AND kind='push'", (backup,)) else None
     elif kind == "port":
         try:
             out["host"] = net.clean_host(text(data, "host", "Server", 253))
@@ -144,6 +182,8 @@ def save_monitor(db, values, old=None):
                 con.execute("UPDATE outages SET ended=?, note='edited' WHERE monitor_id=? AND ended IS NULL", (now, old["id"]))
                 con.execute("""UPDATE monitors SET since=?, status='new', fails=0, first_fail=NULL, last_alert=NULL, last_check=NULL, last_ok=NULL,
                                last_ms=NULL, last_msg='' WHERE id=?""", (now, old["id"]))
+            if values.get("url", old["url"]) != old["url"]:
+                con.execute("DELETE FROM results WHERE monitor_id=? AND kind='links'", (old["id"],))
             return old["id"]
         values = {**values, "created": now, "since": now}
         if values["kind"] == "push":
@@ -208,6 +248,54 @@ def channel(data, kind, old=None):
     return name, config
 
 
+def mailbox(data, old):
+    """The mailbox that receives the test emails."""
+    out = {"address": text(data, "address", "Email address"), "host": text(data, "host", "Mail server (IMAP)"), "port": number(data, "port", "Port", 1, 65535),
+           "user": text(data, "user", "User name"), "password": text(data, "password", "Password", 500, required=False)}
+    try:
+        out["host"] = net.clean_host(out["host"])
+    except net.NetError as e:
+        raise FormError(str(e)) from None
+    if not EMAIL.match(out["address"]):
+        raise FormError("Type one email address.")
+    if not out["password"] and old.get("host") == out["host"]:      # a stored password must not follow to a different server
+        out["password"] = old.get("password", "")
+    if not out["password"]:
+        raise FormError("Password is missing.")
+    return out
+
+
+def window(db, data):
+    """The row for the table `maintenance`."""
+    repeat, minutes = choice(data, "repeat", "Repeat", maintenance.REPEATS), whole(data.get("minutes"))
+    if minutes not in LENGTHS:
+        raise FormError("Length: choose one of the options.")
+    if minutes * 60 > maintenance.LONGEST[repeat]:
+        raise FormError("That is too long for work that repeats this often.")
+    now, start = time.time() // 60 * 60, now_or(data, db.tz())
+    start = now if start is None else start
+    if not now - 3600 <= start <= now + 366 * 86400:
+        raise FormError("The start must be in the next 12 months.")
+    out = {"note": text(data, "note", "Note", 100, required=False), "starts": start, "ends": start + minutes * 60, "repeat": repeat, "group_id": None, "monitor_id": None}
+    if scope := str(data.get("scope") or ""):
+        table = {"g": "groups", "m": "monitors"}.get(scope[0])
+        if not table or not db.one(f"SELECT 1 FROM {table} WHERE id=?", (whole(scope[1:]),)):
+            raise FormError("Choose what the work is for.")
+        out["group_id" if scope[0] == "g" else "monitor_id"] = whole(scope[1:])
+    return out
+
+
+def now_or(data, tz):
+    """The typed start in the time zone of the dashboard, or None for now."""
+    typed = text(data, "start", "Start", 20, required=False)
+    if data.get("when") != "later" or not typed:
+        return None
+    try:
+        return dt.datetime.strptime(typed[:16], "%Y-%m-%dT%H:%M").replace(tzinfo=tz).timestamp()
+    except ValueError:
+        raise FormError("The start is not a date and time.") from None
+
+
 # ---------- alerts ----------
 def rule(db, data, old=None):
     """The row for the table `rules`. `old`: a rules.Rule that is being changed; a built-in one keeps its name and measurement."""
@@ -248,17 +336,18 @@ def choices(data, rule_list):
 
 
 # ---------- moving to another server ----------
-SITE_KEYS = ("name", "url", "keyword", "interval_s", "source", "docroot", "logname")
+SITE_KEYS = ("name", "url", "keyword", "interval_s", "source", "docroot", "logname", "contact_page", "mail_test")
 
 
 def export(db, with_secrets):
     names = {r["id"]: r["name"] for r in db.all("SELECT id, name FROM groups")}
     hosts = {r["id"]: r["name"] for r in db.all("SELECT id, name FROM connections")}
+    jobs = {r["id"]: r["name"] for r in db.all("SELECT id, name FROM monitors WHERE kind='push'")}
     items = []
     for m in db.all("SELECT * FROM monitors ORDER BY id"):
         item = {"kind": m["kind"], "state": m["state"], "name": m["name"], "interval_s": m["interval_s"]}
         if m["kind"] == "site":
-            item.update({k: m[k] for k in SITE_KEYS}, skip=json.loads(m["skip"]), group=names.get(m["group_id"]), connection=hosts.get(m["connection_id"]))
+            item.update({k: m[k] for k in SITE_KEYS}, skip=json.loads(m["skip"]), group=names.get(m["group_id"]), connection=hosts.get(m["connection_id"]), pages=json.loads(m["pages"]), backup=jobs.get(m["backup_id"]))
             if with_secrets and m["secret"]:
                 item["secret"] = m["secret"]
         elif m["kind"] == "port":
@@ -274,7 +363,7 @@ def restore(db, data):
     """Add everything from an export that is not here yet. All or nothing. Returns (added, skipped, notes)."""
     if not isinstance(data, dict) or data.get("sitewatchboard_export") != 1 or not isinstance(data.get("monitors"), list):
         raise FormError("This is not a SiteWatchBoard export file.")
-    added, skipped, notes = 0, 0, []
+    added, skipped, notes, backups = 0, 0, [], {}
     with db.write() as con:
         for name in data.get("groups") or []:
             add_group(db, name, quiet=True)
@@ -291,7 +380,7 @@ def restore(db, data):
         for item in data["monitors"]:
             if not isinstance(item, dict) or item.get("kind") not in ("site", "port", "push"):
                 raise FormError("An entry in the file is damaged.")
-            item, kind, label = dict(item), item["kind"], str(item.get("name"))[:80]
+            item, kind, label = {k: v for k, v in item.items() if k != "backup_id"}, item["kind"], str(item.get("name"))[:80]
             try:
                 if kind == "site":
                     if db.one("SELECT 1 FROM monitors WHERE url=?", (address(str(item.get("url") or "")),)):
@@ -319,8 +408,11 @@ def restore(db, data):
                     values["token"] = token
                 else:
                     notes.append(f"{label}: has a new report address. Update the job that uses it.")
-            save_monitor(db, values)
+            backups[save_monitor(db, values)] = str(item.get("backup") or "") if kind == "site" else ""
             added += 1
+        for monitor_id, name in backups.items():        # the job may come after the website in the file
+            if name:
+                con.execute("UPDATE monitors SET backup_id = (SELECT id FROM monitors WHERE kind='push' AND name=?) WHERE id=?", (name, monitor_id))
     return added, skipped, notes
 
 

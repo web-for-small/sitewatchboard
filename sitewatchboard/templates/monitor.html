@@ -8,6 +8,8 @@
 <span class="quiet">{% if m.state == "archived" %}In the archive{% elif m.kind == "site" %}{{ s.live[1]|capitalize }}{% else %}{{ s.word }}{% endif %}{% if s.uptime is not none %} · {{ "%.2f%%"|format(s.uptime) }} uptime in 30 days{% endif %}</span></div>
 {% if m.kind == "site" %}<p class="quiet"><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.url }} ↗</a> · checked every {{ INTERVALS.get(m.interval_s, duration(m.interval_s)) }}</p>{% endif %}
 {{ ui.buttons(m, s.busy) }}
+{% if m.kind == "site" and m.state != "archived" %}<p class="quiet links"><a href="{{ url_for('report_page', monitor_id=m.id) }}">Monthly report</a>{% if me.admin %} · <a href="{{ url_for('work', monitor=m.id) }}">Plan maintenance</a>{% endif %}</p>{% endif %}
+{% if s.rest %}<p class="flash">Maintenance until {{ s.rest }}. There are no alarms, and failures do not count.</p>{% endif %}
 {% if m.status == "down" and m.state == "active" %}<p class="flash bad">Down: {{ m.last_msg }}</p>{% endif %}
 {% if report %}
 <div class="box"><h4>Report address</h4>
@@ -22,6 +24,19 @@
 <div class="scroll"><table class="inc"><tr><th>Day</th><th>Uptime</th><th>Response</th><th>Speed</th><th>PHP errors</th><th>Updates waiting</th><th>SSL days</th></tr>
 {% for day, r, errors in s.history %}<tr><td>{{ day }}</td><td>{{ r.uptime_24h ~ "%" if r.uptime_24h is not none else "-" }}</td><td>{{ r.resp_24h ~ " ms" if r.resp_24h is not none else "-" }}</td><td>{{ (r.psi or {}).get("mobile", {}).get("score", "-") }}</td><td>{{ errors if errors is not none else "-" }}</td><td>{{ (r.updates_waiting|length) + (1 if (r.wp or {}).core_updates else 0) if r.wp else "-" }}</td><td>{{ r.tls_days if r.tls_days is not none else "-" }}</td></tr>{% endfor %}
 </table></div>{% endif %}
+{% if pages %}<h2>Important pages<span class="cnt">opened every 15 minutes</span></h2>
+<div class="scroll"><table class="inc"><tr><th>Page</th><th>Result</th><th>Response</th></tr>
+{% for p in pages %}<tr{{ ' class="bad"'|safe if p.ok is false }}><td class="long"><a href="{{ p.url }}" target="_blank" rel="noopener noreferrer">{{ p.url }}</a>{% if p.text %}<small>must have the text "{{ p.text }}"</small>{% endif %}</td><td>{{ "OK" if p.ok else p.msg }}</td><td>{{ "%.0f ms"|format(p.ms) if p.ms is not none else "-" }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% if links_on and (walk or walking) %}<h2 id="links">Links{% if walk %}<span class="cnt">{{ walk.links }} links on {{ walk.pages }} pages, {{ walk.when }}</span>{% endif %}</h2>
+{% if walk %}{% if walk["rows"] %}<div class="scroll"><table class="inc"><tr><th>Link</th><th>What is wrong</th><th>Since</th><th>Where it is</th></tr>
+{% for r in walk["rows"] %}<tr{{ ' class="bad"'|safe if r.sure }}><td class="long"><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.url }}</a></td><td>{{ r.why }}{% if not r.sure %}<small>Once so far. Tomorrow shows if it stays.</small>{% endif %}</td><td>{{ r.since }}</td><td class="long">{% for p in r.pages %}<a href="{{ p }}" target="_blank" rel="noopener noreferrer">{{ p }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>{% endfor %}</table></div>
+{% else %}<p class="quiet">No broken links.</p>{% endif %}
+{% if walk.cut %}<p class="quiet">This is a big website, so only a part of it was looked at.</p>{% endif %}
+{% if walk.open %}<details class="more"><summary>{{ walk.open|length }} could not be checked</summary><p class="quiet">These servers refuse programs, so only a person can tell if the links work.</p><div class="scroll"><table class="inc"><tr><th>Link</th><th>Answer</th><th>Where it is</th></tr>
+{% for r in walk.open %}<tr><td class="long"><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.url }}</a></td><td>{{ r.why }}</td><td class="long"><a href="{{ r.page }}" target="_blank" rel="noopener noreferrer">{{ r.page }}</a></td></tr>{% endfor %}</table></div></details>{% endif %}{% endif %}
+{% endif %}
+{% if m.state == "active" and me.can("check") and (links_on or (mail_on and me.admin)) %}<div class="actions">{% if links_on %}{{ ui.action(url_for("monitor_action", monitor_id=m.id, action="links"), "Checking links…" if walking else "Check links now") }}{% endif %}
+{% if mail_on and me.admin %}{{ ui.action(url_for("monitor_action", monitor_id=m.id, action="mail"), "Send a test email now") }}{% endif %}</div>{% endif %}
 {% else %}<div class="detail">{% if charts %}<div class="box wide charts">{% for title, svg, note in charts %}<figure><figcaption>{{ title }}</figcaption>{{ svg }}{% if note %}<small>{{ note }}</small>{% endif %}</figure>{% endfor %}</div>{% endif %}<div class="box"><h4>Now</h4>{{ ui.kv(s.rows) }}</div></div>{% endif %}
 <h2>Outages</h2>{{ ui.outage_table(outages, false) }}
 <h2>Latest {{ "reports" if m.kind == "push" else "checks" }}<span class="cnt"><a href="{{ url_for('data', monitor_id=m.id) }}">All data and CSV download</a></span></h2>

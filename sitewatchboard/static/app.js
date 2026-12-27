@@ -1,16 +1,38 @@
 // Small helpers. Every page also works without JavaScript.
 (function () {
   "use strict";
-  // show only the part of a form that belongs to the chosen option
-  document.querySelectorAll("[data-show]").forEach(function (part) {
-    var rule = part.dataset.show.split("="), inputs = document.querySelectorAll('[name="' + rule[0] + '"]');
-    function update() {
-      var chosen = document.querySelector('[name="' + rule[0] + '"]:checked');
-      part.hidden = !chosen || chosen.value !== rule[1];
-    }
-    inputs.forEach(function (i) { i.addEventListener("change", update); });
-    update();
-  });
+  // everything that belongs to the content of a page; runs again when the content is replaced
+  function prepare(root) {
+    // show only the part of a form that belongs to the chosen option
+    root.querySelectorAll("[data-show]").forEach(function (part) {
+      var rule = part.dataset.show.split("="), inputs = document.querySelectorAll('[name="' + rule[0] + '"]');
+      function update() {
+        var chosen = document.querySelector('[name="' + rule[0] + '"]:checked');
+        part.hidden = !chosen || chosen.value !== rule[1];
+      }
+      inputs.forEach(function (i) { i.addEventListener("change", update); });
+      update();
+    });
+    root.querySelectorAll('.att a[href^="#"]').forEach(function (a) { a.addEventListener("click", function () { setTimeout(openTarget, 0); }); });
+    // remember which groups are folded; the server reads this cookie, so the page does not jump
+    root.querySelectorAll("details.fold > summary").forEach(function (s) {
+      s.addEventListener("click", function (e) {
+        if (e.target.closest("a, button")) { return; }
+        // the browser opens or closes it right after this click, so this one counts the other way round
+        var closed = Array.from(document.querySelectorAll("details.fold")).filter(function (d) { return d === s.parentElement ? d.open : !d.open; }).map(function (d) { return d.dataset.fold; });
+        document.cookie = "folded=" + closed.join(".") + "; path=/; max-age=31536000; samesite=lax" + (location.protocol === "https:" ? "; secure" : "");
+      });
+    });
+    // the print button only makes sense with JavaScript
+    root.querySelectorAll("[data-print]").forEach(function (b) { b.hidden = false; b.addEventListener("click", function () { window.print(); }); });
+    // one click is enough
+    root.querySelectorAll("form").forEach(function (f) {
+      f.addEventListener("submit", function (e) {
+        if (f.dataset.sent) { e.preventDefault(); return; }
+        if ((f.getAttribute("action") || "").indexOf("/export") < 0) { f.dataset.sent = "1"; }
+      });
+    });
+  }
   // suggest the time zone of this browser on the first page
   var zone = document.querySelector('[data-guess-zone="1"]');
   if (zone) {
@@ -29,18 +51,9 @@
     if (row.tagName === "DETAILS") { row.open = true; }
     row.scrollIntoView();
   }
+  prepare(document);
   window.addEventListener("hashchange", openTarget);
   openTarget();
-  document.querySelectorAll('.att a[href^="#"]').forEach(function (a) { a.addEventListener("click", function () { setTimeout(openTarget, 0); }); });
-  // remember which groups are folded; the server reads this cookie, so the page does not jump
-  document.querySelectorAll("details.fold > summary").forEach(function (s) {
-    s.addEventListener("click", function (e) {
-      if (e.target.closest("a, button")) { return; }
-      // the browser opens or closes it right after this click, so this one counts the other way round
-      var closed = Array.from(document.querySelectorAll("details.fold")).filter(function (d) { return d === s.parentElement ? d.open : !d.open; }).map(function (d) { return d.dataset.fold; });
-      document.cookie = "folded=" + closed.join(".") + "; path=/; max-age=31536000; samesite=lax" + (location.protocol === "https:" ? "; secure" : "");
-    });
-  });
   // the menu on phones closes with Escape or a tap next to it
   var menu = document.getElementById("menu");
   if (menu) {
@@ -49,22 +62,49 @@
       if (menu.checked && !e.target.closest("header")) { menu.checked = false; e.preventDefault(); e.stopPropagation(); }   // only close: do not press what is underneath
     }, true);
   }
-  // keep the page fresh, but never while somebody is reading an open row
-  var seconds = Number(document.body.dataset.refresh || 0);
-  if (seconds) {
-    setInterval(function () {
-      if (!document.hidden && !document.querySelector("details.fold[open] details.row[open], .menu:checked")) {
-        if (location.hash) { history.replaceState(null, "", location.pathname + location.search); }
-        location.reload();
-      }
-    }, seconds * 1000);
+  // keep the page fresh: only the content is replaced, so open rows stay open and nothing jumps
+  var last = Date.now(), loading = false;
+  function every() { return 1000 * Number(document.body.dataset.refresh || 0); }
+  function name(d, i) { return d.id || d.dataset.fold || (d.closest("[id]") ? d.closest("[id]").id : "") + "/" + d.className + "/" + i; }
+  function swap(text) {
+    var fresh = new DOMParser().parseFromString(text, "text/html"), open = {}, now = document.querySelector("main"), next = fresh.querySelector("main");
+    if (!next || !fresh.body.dataset.refresh) { location.reload(); return; }          // logged out, or something else
+    now.querySelectorAll("details").forEach(function (d, i) { open[name(d, i)] = d.open; });
+    next.querySelectorAll("details").forEach(function (d, i) { var k = name(d, i); if (k in open) { d.open = open[k]; } });
+    var row = now.querySelector("details.row[open]"), before = row && row.getBoundingClientRect().top;
+    now.replaceWith(next);
+    var state = document.querySelector("header .state"), newer = fresh.querySelector("header .state");
+    if (state && newer) { state.replaceWith(newer); }
+    document.title = fresh.title;
+    document.body.dataset.refresh = fresh.body.dataset.refresh;
+    prepare(next);
+    row = row && document.getElementById(row.id);
+    if (row) { window.scrollBy({ top: row.getBoundingClientRect().top - before, behavior: "instant" }); }      // what somebody reads stays where it is
   }
-  // one click is enough
-  document.querySelectorAll("form").forEach(function (f) {
-    f.addEventListener("submit", function (e) {
-      if (f.dataset.sent) { e.preventDefault(); return; }
-      if ((f.getAttribute("action") || "").indexOf("/export") < 0) { f.dataset.sent = "1"; }
-    });
+  function refresh() {
+    var typing = document.activeElement && document.activeElement.matches("main input, main select, main textarea");
+    if (loading || document.hidden || typing || document.querySelector("form[data-sent]") || String(window.getSelection())) { return; }
+    loading = true;
+    fetch(location.pathname + location.search, { cache: "no-store" }).then(function (r) {
+      if (!r.ok) { throw new Error(r.status); }
+      return r.redirected ? "" : r.text();
+    }).then(function (text) { last = Date.now(); swap(text); }).catch(function () {
+      // old numbers must not look like new ones
+      if (!document.querySelector(".stale")) {
+        var p = document.createElement("p");
+        p.className = "flash bad stale";
+        p.textContent = "No connection to the monitor since " + new Date(last).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + ". This page is old.";
+        document.querySelector("main").prepend(p);
+      }
+    }).finally(function () { loading = false; });
+  }
+  if (every()) {
+    setInterval(function () { if (Date.now() - last >= every()) { refresh(); } }, 2000);
+    // back from another tab or app: do not show old numbers
+    ["visibilitychange", "focus", "online"].forEach(function (e) { (e === "visibilitychange" ? document : window).addEventListener(e, function () { if (Date.now() - last >= 5000) { refresh(); } }); });
+  }
+  window.addEventListener("pageshow", function (e) {
+    document.querySelectorAll("form").forEach(function (f) { delete f.dataset.sent; });
+    if (e.persisted && every()) { refresh(); }
   });
-  window.addEventListener("pageshow", function () { document.querySelectorAll("form").forEach(function (f) { delete f.dataset.sent; }); });
 })();

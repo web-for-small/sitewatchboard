@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<h2 class="big">Planned maintenance</h2>
+<p>During this time there are no alarms, and failures do not count as downtime. An alarm comes if something still does not work afterwards.</p>
+{% macro item(r) %}<div class="box item"><h3><span class="dot {{ 'warn' if r.on }}"></span> {{ r.what }}</h3><p>{% if r.on %}Now, until {{ r.ends }}{% elif r.over %}{{ r.starts }}, {{ r.length }}{% else %}{{ "Next: " if r.w.repeat }}{{ r.starts }}, {{ r.length }}{% endif %}{% if r.w.repeat %} · {{ repeats[r.w.repeat]|lower }}{% endif %}{% if r.w.note %} · {{ r.w.note }}{% endif %}</p>
+{% if not r.over %}<div class="actions">{{ ui.action(url_for("work_end", window_id=r.w.id), "End now" if r.on and not r.w.repeat else "Delete") }}</div>{% endif %}</div>{% endmacro %}
+{% for r in rows %}{{ item(r) }}{% else %}<p class="quiet">Nothing is planned.</p>{% endfor %}
+<h2>Add</h2>
+<form method="post" action="{{ url_for('work') }}" class="form">{{ ui.csrf_field() }}
+<label class="field"><span>For</span><select name="scope"><option value="">Everything</option>
+{% if groups %}<optgroup label="Groups">{% for g in groups %}<option value="g{{ g.id }}"{{ " selected" if v.scope == "g" ~ g.id }}>{{ g.name }}</option>{% endfor %}</optgroup>{% endif %}
+<optgroup label="Websites and jobs">{% for m in monitors %}<option value="m{{ m.id }}"{{ " selected" if v.scope == "m" ~ m.id }}>{{ m.name }}</option>{% endfor %}</optgroup></select></label>
+<fieldset><legend>Start</legend>
+<label class="check"><input type="radio" name="when" value="now"{{ " checked" if v.when != "later" }}> <span>Now</span></label>
+<label class="check"><input type="radio" name="when" value="later"{{ " checked" if v.when == "later" }}> <span>Later</span></label>
+<div class="part" data-show="when=later">{{ ui.field("start", "Date and time", start, "datetime-local", hint=setting("timezone")) }}</div></fieldset>
+<div class="pair"><label class="field"><span>Length</span><select name="minutes">{% for k, label in lengths.items() %}<option value="{{ k }}"{{ " selected" if v.minutes|string == k|string }}>{{ label }}</option>{% endfor %}</select></label>
+<label class="field"><span>Repeat</span><select name="repeat">{% for k, label in repeats.items() %}<option value="{{ k }}"{{ " selected" if v.repeat == k }}>{{ label }}</option>{% endfor %}</select></label></div>
+{{ ui.field("note", "Note", v.note, hint="For example: server update", extra='maxlength="100"') }}
+<div class="actions"><button class="btn primary">Save</button></div></form>
+{% if past %}<details class="more"><summary>Over</summary>{% for r in past %}{{ item(r) }}{% endfor %}</details>{% endif %}
+{% endblock %}

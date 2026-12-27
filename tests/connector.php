@@ -6,7 +6,7 @@ define('ABSPATH', sys_get_temp_dir() . '/swb-' . getmypid() . '/'); define('DAY_
 mkdir(WP_PLUGIN_DIR . '/good/sub', 0777, true); mkdir(ABSPATH . 'wp-content/uploads/2026', 0777, true); mkdir(ABSPATH . 'wp-admin');
 register_shutdown_function(function () { exec('rm -rf ' . escapeshellarg(ABSPATH)); });
 class WP_Error { public $status; function __construct($a, $b, $c) { $this->status = $c['status']; } }
-class WP_REST_Request { public $h; function __construct($h = []) { $this->h = $h; } function get_header($n) { return $this->h[$n] ?? null; } }
+class WP_REST_Request { public $h, $b; function __construct($h = [], $b = '') { $this->h = $h; $this->b = $b; } function get_header($n) { return $this->h[$n] ?? null; } function get_body() { return $this->b; } }
 $options = ['sitewatchboard_secret' => str_repeat('s', 64)]; $transients = []; $web = []; $asked = []; $plugins = [];
 function add_action() {} function add_filter() {} function register_activation_hook() {} function register_deactivation_hook() {} function plugin_basename($f) { return $f; }
 function get_option($n, $d = false) { global $options; return $options[$n] ?? $d; }
@@ -36,11 +36,27 @@ same($call('core_update', $offer(['latest 7.2']), '7.2'), $want(0, null, null), 
 // ---------- the signature: WordPress asks twice per request ----------
 $_SERVER['REMOTE_ADDR'] = '192.0.2.1';
 $sign = function ($t) { return new WP_REST_Request(['x_swb_time' => (string) $t, 'x_swb_sig' => hash_hmac('sha256', "$t\nPOST\n/sitewatchboard/v1/health", str_repeat('s', 64))]); };
-for ($i = 0; $i < 30; $i++) { $r = $sign(time() - 60 + $i); same($call('authorize', $r), true, "request $i"); same($call('authorize', $r), true, "request $i, asked again"); }
-same($call('authorize', $sign(time() - 60))->status, 404, 'a signature works once');
+$start = time() - 60;        // one fixed time: the second may change during the test
+for ($i = 0; $i < 30; $i++) { $r = $sign($start + $i); same($call('authorize', $r), true, "request $i"); same($call('authorize', $r), true, "request $i, asked again"); }
+same($call('authorize', $sign($start))->status, 404, 'a signature works once');
 $transients = [];
 for ($i = 1; $i <= 20; $i++) { $r = new WP_REST_Request(); same($call('authorize', $r)->status, 404, "wrong try $i"); $call('authorize', $r); }
 same($call('authorize', new WP_REST_Request())->status, 429, 'locked after 20 wrong tries');
+
+// ---------- the test email ----------
+$transients = []; $mails = []; $mail_works = true; $hooks = [];
+function do_action() {} function nocache_headers() {} function rest_ensure_response($d) { return $d; } function home_url($p) { return 'https://shop.example' . $p; } function remove_action() { global $hooks; array_pop($hooks); }
+function is_email($a) { return filter_var($a, FILTER_VALIDATE_EMAIL); }
+function wp_mail($to, $subject, $text) { global $mails, $mail_works; $mails[] = [$to, $subject]; if (!$mail_works) throw new Exception('SMTP connect() failed'); return true; }
+$ask = function ($body, $signed = null) use ($call) { static $n = 0; $n++; $t = time() - 90 + $n; $r = new WP_REST_Request(['x_swb_time' => (string) $t, 'x_swb_sig' => hash_hmac('sha256', "$t\nPOST\n/sitewatchboard/v1/mail-test\n" . ($signed ?? $body), str_repeat('s', 64))], $body);
+  $ok = $call('authorize_mail', $r); return true === $ok ? @$call('mail_test', $r) : $ok; };
+$body = json_encode(['to' => 'box@example.com', 'code' => str_repeat('a1', 8)]);
+same($ask($body), ['sent' => true, 'error' => ''], 'sent'); same($mails, [['box@example.com', 'SiteWatchBoard test ' . str_repeat('a1', 8)]], 'one email with the code');
+same($ask(str_replace('box@', 'other@', $body), $body)->status, 404, 'the address is part of the signature');
+$t = time(); same($call('authorize_mail', $sign($t))->status, 404, 'a signature for the health data sends no email');
+foreach (['', '[]', '"x"', '{"to":"box@example.com"}', '{"to":["a"],"code":"' . str_repeat('a1', 8) . '"}', '{"to":"no address","code":"' . str_repeat('a1', 8) . '"}', '{"to":"box@example.com","code":"BUY NOW"}'] as $wrong) same($ask($wrong)->status, 400, "refused: $wrong");
+same(count($mails), 1, 'still one email'); $mail_works = false; same($ask($body), ['sent' => false, 'error' => 'SMTP connect() failed'], 'the reason is told'); $mail_works = true;
+for ($i = 3; $i <= 10; $i++) $ask($body); same($ask($body)->status, 429, 'ten a day'); same(count($mails), 10, 'and not more'); $transients = [];
 
 // ---------- PHP errors ----------
 $log = ABSPATH . 'error_log'; $y = gmdate('d-M-Y', time() - 86400);

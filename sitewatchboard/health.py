@@ -15,11 +15,12 @@ import dns.exception
 import dns.resolver
 from publicsuffixlist import PublicSuffixList
 
-from . import net
+from . import links, net
 
 SPAM_WORDS = ("viagra", "casino", "cialis", "porn", "payday loan", "replica watches")
-CONNECTOR = "1.1.0"       # the version of our WordPress plugin that comes with this app
+CONNECTOR = "1.2.0"       # the version of our WordPress plugin that comes with this app
 PLUGIN_ROUTE = "/sitewatchboard/v1/health"
+MAIL_ROUTE = "/sitewatchboard/v1/mail-test"
 _PSL_ALL, _PSL_ICANN = PublicSuffixList(), PublicSuffixList(only_icann=True)
 
 
@@ -55,6 +56,12 @@ def homepage(url):
             "sec_headers": sum(n in h for n in names) + framed, "sec_headers_max": 6, "server": h.get("server", "")[:60],
             "cache": (h.get("x-litespeed-cache") or h.get("cf-cache-status") or h.get("x-cache") or "")[:40],
             "spam_words": sum(len(re.findall(rf"\b{re.escape(w)}", low)) for w in SPAM_WORDS)}
+
+
+def contact_form(url):
+    """Is the contact form still on its page? {"problem": text for people, or nothing}"""
+    there, error = links.has_form(url)
+    return {"problem": "" if there else f"The page with the contact form does not open: {error}" if there is None else "The contact form is missing on its page"}
 
 
 def _lookup(name, kind):
@@ -277,6 +284,27 @@ def _ask_plugin(url, secret):
     return {"plugin_error": f"WordPress plugin: {last}"}, False
 
 
+def send_test_email(url, secret, address, code):
+    """Our plugin sends one email with fixed words. Returns what went wrong, or nothing."""
+    base, last = url.split("?", 1)[0].rstrip("/"), "no answer"
+    body = json.dumps({"to": address, "code": code}).encode()
+    for place in (f"{base}/wp-json{MAIL_ROUTE}", f"{base}/?rest_route={MAIL_ROUTE}"):
+        stamp = str(int(time.time()))
+        # the address is part of the signature, so nobody can send it somewhere else
+        signature = hmac.new(secret.encode(), f"{stamp}\nPOST\n{MAIL_ROUTE}\n".encode() + body, hashlib.sha256).hexdigest()
+        try:
+            r = net.fetch(place, "POST", {"X-SWB-Time": stamp, "X-SWB-Sig": signature, "Content-Type": "application/json"}, body, timeout=60, redirects=0)
+            data = json.loads(r.body) if r.status == 200 else None
+            if isinstance(data, dict) and isinstance(data.get("sent"), bool):
+                return "" if data["sent"] else _text(data.get("error")) or "WordPress gave no reason"
+            last = f"it needs our plugin {CONNECTOR} or newer" if r.status == 404 else "too many test emails today" if r.status == 429 else f"HTTP {r.status}"
+        except net.NetError as e:
+            last = str(e)
+        except (ValueError, RecursionError):
+            last = "unexpected answer"
+    return last
+
+
 class SSH:
     """Read-only access to a cPanel account with the key kept in the data folder."""
     MOST = 5_000_000        # characters in one answer
@@ -427,6 +455,8 @@ MEASURES = {
     "logins": ("Login and sign-up attempts", "Errors and traffic", ("log.auth", "wp.logins_failed", "wp.logins_ok")),
     "mails": ("Emails that could not be sent", "Errors and traffic", ("wp.mails_failed",)),
     "errors_shown": ("PHP errors visible to visitors", "Errors and traffic", ("wp.errors_shown",)),
+    "links": ("Broken links", "Links and forms", ("links",)),
+    "form": ("Contact form and test email", "Links and forms", ("form", "mail_test")),
 }
 
 

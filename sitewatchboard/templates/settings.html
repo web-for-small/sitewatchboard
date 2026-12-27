@@ -10,6 +10,7 @@
 {{ ui.field("daily_time", "Daily health check at", val("daily_time"), "time", required=true) }}
 <div class="pair">{{ ui.field("fails_to_alert", "Alert after failed checks", val("fails_to_alert"), "number", hint="A failed check is repeated after 30 seconds.", required=true, extra='min="1" max="20"') }}
 {{ ui.field("reminder_hours", "Remind every (hours)", val("reminder_hours"), "number", hint="0 means no reminders.", required=true, extra='min="0" max="168"') }}</div>
+{{ ui.field("report_from", "Name on monthly reports", val("report_from"), hint="For example your business name. Empty: the name of this dashboard.") }}
 {{ ui.field("public_url", "Address of this dashboard", val("public_url"), hint="Used for links in alerts.") }}
 {{ ui.field("psi_key", "Google PageSpeed key", type="password", hint="A key is stored. Leave empty to keep it." if has_psi else "Free. Search for: PageSpeed Insights API get a key.", extra='autocomplete="off"') }}
 {% if has_psi %}{{ ui.check("forget_psi", "Remove the stored key", false) }}{% endif %}
@@ -24,8 +25,8 @@
 <p class="quiet">Now stored: {{ "{:,}".format(stored) }} single checks. The database has {{ "%.1f"|format(size) }} MB.</p></fieldset>
 <div class="actions"><button class="btn primary">Save</button></div></form>
 
-<h2 id="measured">What is measured</h2>
-<p><a class="btn" href="{{ url_for('measurements') }}">Choose measurements</a></p>
+<h2 id="measured">More settings</h2>
+<div class="actions"><a class="btn" href="{{ url_for('measurements') }}">What is measured</a><a class="btn" href="{{ url_for('work') }}">Planned maintenance</a><a class="btn" href="{{ url_for('test_mailbox') }}">Test mailbox</a></div>
 
 <h2 id="groups">Groups</h2>
 {% for g in groups %}<div class="group"><form method="post" action="{{ url_for('groups') }}" class="inline">{{ ui.csrf_field() }}<input type="hidden" name="id" value="{{ g.id }}"><input name="name" value="{{ g.name }}" aria-label="Group name" required maxlength="60"><button class="btn" name="action" value="rename">Rename</button><button class="btn" name="action" value="up" aria-label="Move up"{{ " disabled" if loop.first }}>↑</button><button class="btn" name="action" value="down" aria-label="Move down"{{ " disabled" if loop.last }}>↓</button><button class="btn danger" name="action" value="delete">Delete</button></form><small>{{ g.used }} website{{ "s" if g.used != 1 }}</small></div>{% endfor %}

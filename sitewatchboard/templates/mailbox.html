@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block main %} class="narrow"{% endblock %}
+{% block content %}
+<p class="crumb"><a href="{{ url_for('settings') }}">← Settings</a></p>
+<h2 class="big">Test mailbox</h2>
+<p>A website can lose the messages of its contact form without anybody noticing. For this test, the website sends one email a week to this mailbox. SiteWatchBoard looks if it arrived, and if it landed in the spam folder.</p>
+<p>Make a new mailbox only for this, at another provider than your hosting. The password is stored here, and test emails are deleted after they were found. Other emails are not read.</p>
+{% if error %}<p class="flash bad">{{ error }}</p>{% endif %}
+<form method="post" class="form">{{ ui.csrf_field() }}
+{{ ui.field("address", "Email address", v.address, "email", required=true, extra='autocomplete="off"') }}
+<div class="pair">{{ ui.field("host", "Mail server (IMAP)", v.host, hint="For example imap.example.com", required=true, extra='autocapitalize="none" autocomplete="off"') }}
+{{ ui.field("port", "Port", v.port, "number", hint="The connection always uses SSL.", required=true, extra='min="1" max="65535"') }}</div>
+{{ ui.field("user", "User name", v.user, hint="Usually the email address.", required=true, extra='autocapitalize="none" autocomplete="off"') }}
+{{ ui.field("password", "Password", type="password", hint="Stored. Leave empty to keep it." if stored else "Many providers want an app password here.", extra='autocomplete="new-password"') }}
+<div class="actions"><button class="btn primary">Save</button></div></form>
+<h2>Websites with this test</h2>
+{% for m in users %}<p><a href="{{ url_for('monitor', monitor_id=m.id) }}">{{ m.name }}</a></p>{% else %}<p class="quiet">None yet. Edit a website that uses our plugin (1.2.0 or newer) and tick "Send a test email once a week".</p>{% endfor %}
+{% if stored %}{{ ui.action(url_for("test_mailbox"), "Remove the mailbox", "danger", {"action": "remove"}) }}{% endif %}
+{% endblock %}

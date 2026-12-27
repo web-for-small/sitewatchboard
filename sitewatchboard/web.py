@@ -11,13 +11,14 @@ import threading
 import time
 import zipfile
 import zoneinfo
+from concurrent.futures import ThreadPoolExecutor
 
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.exceptions import NotFound
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import __version__, accounts, acks, charts, forms, health, history, net, notify, rules
+from . import __version__, accounts, acks, charts, forms, health, history, mailbox, maintenance, net, notify, report, rules
 from .board import Board
 from .engine import check_port, check_site, duration
 
@@ -250,7 +251,10 @@ def create_app(db, engine, setup_code=None):
         if m["kind"] == "port":
             chart = board.charts(m, board.uptime(m["id"]), points, band, failed, labels, [])
         recent = [{"when": board.local(r["ts"], "%a %-d %b %H:%M:%S"), "ok": r["ok"], "ms": r["ms"], "msg": r["msg"]} for r in db.all("SELECT * FROM checks WHERE monitor_id=? ORDER BY ts DESC LIMIT 20", (m["id"],))]
-        return render_template("monitor.html", s=view, m=m, charts=chart, recent=recent, outages=board.outages(400, m["id"], 50),
+        site = m["kind"] == "site" and m["state"] != "archived"
+        more = {"walk": board.walk(m), "pages": board.pages(m), "links_on": "links" not in health.skipped(db, m), "walking": engine.working_on(m["id"], "links"),
+                "mail_on": m["mail_test"] and db.get("mailbox") and "form" not in health.skipped(db, m)} if site else {}
+        return render_template("monitor.html", s=view, m=m, charts=chart, recent=recent, outages=board.outages(400, m["id"], 50), **more,
                                report=(db.get("public_url") or request.host_url.rstrip("/")) + f"/api/push/{m['token']}" if m["kind"] == "push" and g.user.admin else None)
 
     # ---------- the stored results as a table ----------
@@ -305,7 +309,86 @@ def create_app(db, engine, setup_code=None):
         name = re.sub(r"[^A-Za-z0-9.-]+", "-", m["name"]).strip("-.") or "monitor"
         return Response(lines(), mimetype="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}-{t.view}.csv"'})
 
+    # ---------- monthly reports ----------
+    def wanted_month():
+        """The month in the address, or the newest one. Reports need stored days."""
+        found = report.months(db, g.user.scope())
+        month = request.args.get("month") or (found[0] if found else db.day()[:7])
+        if month not in found and (request.args.get("month") or found):
+            abort(404)
+        return month, found
+
+    @app.get("/reports")
+    def report_list():
+        month, found = wanted_month()
+        return render_template("reports.html", month=month, months=[(x, report.title(x)) for x in found], rows=report.overview(db, month, g.user.scope()))
+
+    @app.get("/monitors/<int:monitor_id>/report")
+    def report_page(monitor_id):
+        m, (month, found) = find(monitor_id), wanted_month()
+        if m["kind"] != "site":
+            abort(404)
+        return render_template("report.html", m=m, r=report.build(db, m, month), months=[(x, report.title(x)) for x in found], sender=db.get("report_from") or db.get("board_name"), today=Board(db, engine).local(time.time(), "%-d %B %Y"))
+
+    @app.post("/monitors/<int:monitor_id>/note")
+    def report_note(monitor_id):
+        m, month = find(monitor_id), request.form.get("month", "")
+        if m["kind"] != "site" or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+            abort(404)
+        lines = [health.plain(line, 500) for line in request.form.get("note", "")[:5000].splitlines()]
+        with db.write() as con:
+            con.execute("DELETE FROM results WHERE monitor_id=? AND kind=?", (m["id"], f"note:{month}"))
+            if any(lines):
+                con.execute("INSERT INTO results (monitor_id, kind, data) VALUES (?, ?, ?)", (m["id"], f"note:{month}", json.dumps("\n".join(lines).strip())))
+        flash("Saved.", "ok")
+        return redirect(url_for("report_page", monitor_id=m["id"], month=month))
+
+    # ---------- planned maintenance ----------
+    @app.route("/maintenance", methods=["GET", "POST"])
+    def work():
+        values, tz, now = {"scope": f"m{request.args['monitor']}" if "monitor" in request.args else "", "when": "now", "minutes": "60", "repeat": ""}, db.tz(), time.time()
+        if request.method == "POST":
+            values.update(request.form.to_dict())
+            try:
+                new = forms.window(db, request.form)
+                db.run(f"INSERT INTO maintenance ({', '.join(new)}) VALUES ({', '.join('?' * len(new))})", tuple(new.values()))
+                flash("Saved. There are no alarms during this time.", "ok")
+                return redirect(url_for("work"))
+            except forms.FormError as e:
+                flash(str(e), "bad")
+        board, rows = Board(db, engine), []
+        for w in db.all("SELECT * FROM maintenance ORDER BY starts"):
+            when = maintenance.next_time(w, tz, now)
+            rows.append({"w": w, "what": maintenance.scope_name(db, w), "on": bool(when and when[0] <= now), "over": not when, "length": duration(w["ends"] - w["starts"]), "starts": board.local((when or (w["starts"],))[0], "%a %-d %b %H:%M"), "ends": board.local((when or (0, w["ends"]))[1], "%a %-d %b %H:%M")})
+        rows.sort(key=lambda r: (r["over"], not r["on"]))
+        return render_template("maintenance.html", rows=[r for r in rows if not r["over"]], past=[r for r in rows if r["over"]][-10:][::-1], v=values, start=values.get("start") or board.local(now + 3600, "%Y-%m-%dT%H:00"), lengths=forms.LENGTHS, repeats=maintenance.REPEATS,
+                               groups=db.all("SELECT id, name FROM groups ORDER BY position, id"), monitors=db.all("SELECT id, name FROM monitors WHERE state != 'archived' ORDER BY kind != 'site', name COLLATE NOCASE"))
+
+    @app.post("/maintenance/<int:window_id>/end")
+    def work_end(window_id):
+        """Work that has begun ends now and stays in the list; anything else is deleted."""
+        w, now = db.one("SELECT * FROM maintenance WHERE id=?", (window_id,)) or abort(404), time.time()
+        if not w["repeat"] and w["starts"] < now < w["ends"]:
+            db.run("UPDATE maintenance SET ends=? WHERE id=?", (now, w["id"]))
+            flash("Ended. Alarms are on again.", "ok")
+        else:
+            db.run("DELETE FROM maintenance WHERE id=?", (w["id"],))
+            flash("Deleted.", "ok")
+        return redirect(url_for("work"))
+
     # ---------- add and edit ----------
+    def try_pages(new, old):
+        """What is wrong with the pages somebody typed just now, or None."""
+        known = json.loads(old["pages"]) if old else []
+        fresh = [p for p in json.loads(new["pages"]) if p not in known]
+        with ThreadPoolExecutor(5) as pool:
+            for p, (ok, _, msg) in zip(fresh, pool.map(lambda p: check_site(p["url"], p["text"]), fresh)):
+                if not ok:
+                    return f"{p['url']}: {msg}"
+        if new["contact_page"] and (not old or new["contact_page"] != old["contact_page"]) and (problem := health.contact_form(new["contact_page"])["problem"]):
+            return f"{problem}. A form that is added by JavaScript cannot be seen"
+        return None
+
     def monitor_form(kind, old=None):
         values = dict(old) if old else {"interval_s": 300 if kind == "site" else 300, "source": "none", "port": 22, "every": 26, "unit": "hours"}
         if old and kind == "push":
@@ -316,7 +399,7 @@ def create_app(db, engine, setup_code=None):
             f = request.form.to_dict()
             if not g.user.admin:        # others change these few fields; the rest stays as it is
                 f = {**{k: v for k, v in dict(old).items() if v is not None}, **{k: v for k, v in f.items() if k in ("name", "keyword", "interval_s", "every", "unit", "anyway")}}
-            values.update(f)
+            values.update(f, mail_test=forms.on(f, "mail_test"))
             try:
                 new = forms.monitor(db, f, kind, old)
                 # try it before saving, so a typing mistake shows up now and not as an alert
@@ -327,6 +410,8 @@ def create_app(db, engine, setup_code=None):
                         failed = msg
                     else:
                         flash(f"{new['name']} answered in {ms:.0f} ms.", "ok")
+                if kind == "site" and not failed and "anyway" not in f:
+                    failed = try_pages(new, old)
                 if not failed:
                     monitor_id = forms.save_monitor(db, new, old)
                     if old and new.get("skip", "") != old["skip"]:
@@ -343,9 +428,11 @@ def create_app(db, engine, setup_code=None):
             except forms.FormError as e:
                 flash(str(e), "bad")
         values.pop("secret", None)
+        values["pages"] = forms.page_lines(values.get("pages") or "")
         skip = forms.skipped(values) if kind == "site" else []
         return render_template("monitor_form.html", measures=measures(), skip=skip, everywhere=db.get("off"), kind=kind, old=old, v=values, failed=failed, groups=db.all("SELECT * FROM groups ORDER BY position, id"),
-                               connections=db.all("SELECT * FROM connections ORDER BY name"), has_secret=bool(old and old["secret"]))
+                               connections=db.all("SELECT * FROM connections ORDER BY name"), has_secret=bool(old and old["secret"]), mailbox=db.get("mailbox"),
+                               jobs=db.all("SELECT id, name FROM monitors WHERE kind='push' AND state != 'archived' ORDER BY name COLLATE NOCASE"))
 
     @app.route("/monitors/new", methods=["GET", "POST"])
     def monitor_new():
@@ -362,12 +449,15 @@ def create_app(db, engine, setup_code=None):
     @app.post("/monitors/<int:monitor_id>/<action>")
     def monitor_action(monitor_id, action):
         m = find(monitor_id)
-        allowed = {"active": ("pause", "archive", "check"), "paused": ("resume", "archive"), "archived": ("restore", "delete")}[m["state"]]
-        if action not in allowed or not g.user.can({"resume": "pause"}.get(action, action)):
+        allowed = {"active": ("pause", "archive", "check") + (("links", "mail") if m["kind"] == "site" else ()), "paused": ("resume", "archive"), "archived": ("restore", "delete")}[m["state"]]
+        if action not in allowed or not g.user.can({"resume": "pause", "links": "check"}.get(action, action)):
             abort(404)
         if action == "check":
             engine.check_now(m["id"])
             flash("Checking now. The full check takes a few minutes." if m["kind"] == "site" else "Checking now.", "ok")
+        elif action in ("links", "mail"):
+            engine.soon(m["id"], action)
+            flash("The links are checked soon. A big website takes up to 15 minutes." if action == "links" else "The website sends its test email in a moment. The result is here when it arrived, or after an hour.", "ok")
         elif action == "delete":
             if not request.form.get("sure"):
                 flash("Tick the box to confirm. Deleting removes the history for good.", "bad")
@@ -690,7 +780,8 @@ def create_app(db, engine, setup_code=None):
             try:
                 values = {"board_name": forms.text(f, "board_name", "Dashboard name", 60), "timezone": zone(f.get("timezone", "")), "daily_time": f.get("daily_time", ""),
                           "public_url": forms.text(f, "public_url", "Public address", required=False).rstrip("/"), "watchdog_url": forms.text(f, "watchdog_url", "Watchdog address", 500, required=False),
-                          "fails_to_alert": forms.number(f, "fails_to_alert", "Failed checks", 1, 20), "reminder_hours": forms.number(f, "reminder_hours", "Reminder", 0, 168)}
+                          "fails_to_alert": forms.number(f, "fails_to_alert", "Failed checks", 1, 20), "reminder_hours": forms.number(f, "reminder_hours", "Reminder", 0, 168),
+                          "report_from": forms.text(f, "report_from", "Name on reports", 100, required=False)}
                 if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", values["daily_time"]):
                     raise forms.FormError("The daily time must look like 06:30.")
                 for key in ("public_url", "watchdog_url"):
@@ -719,6 +810,31 @@ def create_app(db, engine, setup_code=None):
             flash("Saved.", "ok")
             return redirect(url_for("measurements"))
         return render_template("measurements.html", measures=measures(), off=db.get("off"))
+
+    @app.route("/settings/mailbox", methods=["GET", "POST"])
+    def test_mailbox():
+        old = db.get("mailbox")
+        values = {"port": 993, **old}
+        if request.method == "POST" and request.form.get("action") == "remove":
+            db.set(mailbox={}, mailbox_error="")
+            flash("Removed. No test emails are sent any more.", "ok")
+            return redirect(url_for("test_mailbox"))
+        if request.method == "POST":
+            values.update(request.form.to_dict())
+            try:
+                new = forms.mailbox(request.form, old)
+                try:
+                    mailbox.look(new)
+                except net.NetError as e:
+                    raise forms.FormError(f"The mailbox does not open. {e}") from None
+                db.set(mailbox=new, mailbox_error="")
+                flash("Saved. The mailbox opens.", "ok")
+                return redirect(url_for("test_mailbox"))
+            except forms.FormError as e:
+                flash(str(e), "bad")
+        values.pop("password", None)
+        users = db.all("SELECT id, name FROM monitors WHERE mail_test=1 AND state='active' ORDER BY name COLLATE NOCASE")
+        return render_template("mailbox.html", v=values, stored=bool(old), error=db.get("mailbox_error"), users=users)
 
     @app.post("/settings/groups")
     def groups():

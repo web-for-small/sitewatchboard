@@ -109,12 +109,23 @@ MIGRATIONS = [
     ALTER TABLE connections ADD COLUMN report TEXT;
     CREATE UNIQUE INDEX connections_token ON connections (token);
     """,
+    # 8: links, important pages, contact form and test email (all in `results`), planned maintenance, monthly reports
+    """
+    ALTER TABLE monitors ADD COLUMN pages TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE monitors ADD COLUMN contact_page TEXT NOT NULL DEFAULT '';
+    ALTER TABLE monitors ADD COLUMN mail_test INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE monitors ADD COLUMN backup_id INTEGER REFERENCES monitors(id) ON DELETE SET NULL;
+    CREATE TABLE results (monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE, kind TEXT NOT NULL, due REAL NOT NULL DEFAULT 0, data TEXT NOT NULL, PRIMARY KEY (monitor_id, kind)) WITHOUT ROWID;
+    CREATE TABLE maintenance (id INTEGER PRIMARY KEY, note TEXT NOT NULL DEFAULT '', starts REAL NOT NULL, ends REAL NOT NULL, repeat TEXT NOT NULL DEFAULT '' CHECK (repeat IN ('', 'daily', 'weekly')),
+        group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE, monitor_id INTEGER REFERENCES monitors(id) ON DELETE CASCADE);
+    """,
 ]
 
 DEFAULTS = {
     "board_name": "SiteWatchBoard", "timezone": "UTC", "daily_time": "06:30", "public_url": "",
     "psi_key": "", "watchdog_url": "", "fails_to_alert": 3, "reminder_hours": 6,
     "require_two_step": 0, "off": [], "keep_checks": 14, "keep_hours": 90, "keep_days": 400,
+    "mailbox": {}, "mailbox_error": "", "report_from": "", "reported_month": "",
 }
 
 

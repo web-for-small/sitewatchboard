@@ -116,6 +116,7 @@ METRICS = {
     "http_4xx": Metric("Missing pages and refusals (4xx) yesterday", "", path("log", "http_4xx"), "Errors and traffic", True),
     "requests": Metric("Requests yesterday", "", path("log", "requests"), "Errors and traffic", True),
     "traffic_mb": Metric("Data sent yesterday", "MB", path("log", "mb"), "Errors and traffic", True),
+    "links_broken": Metric("Broken links", "", path("links", "broken"), "Links and forms"),
     "disk_pct": Metric("Hosting account, disk used", "%", path("disk_pct"), "Hosting accounts", where="account"),
     "disk_gb": Metric("Hosting account, disk used", "GB", path("disk_gb"), "Hosting accounts", where="account"),
     "files": Metric("Hosting account, files", "", path("files"), "Hosting accounts", where="account"),
@@ -165,11 +166,20 @@ def named(text, *steps):
     return lambda now, before: (found := get(now, *steps)) and text.format(", ".join(found[:5]) + (f" and {len(found) - 5} more" if len(found) > 5 else ""))
 
 
+def mail_test(now, before):
+    """One lost email can be bad luck, so it is sent again before this is an alert."""
+    test = now.get("mail_test") or {}
+    if test.get("fails", 0) < 2:
+        return None
+    return "The test email of this website did not arrive" if test["state"] == "lost" else f"The website could not send its test email: {test['why']}"
+
+
 SSL, DOMAIN = "SSL certificate expires in {n} days", "Domain name expires in {n} days"
 ALERTS = [
     Alert("down", "Website is down", "critical", "Availability"),
     Alert("down-port", "Server port does not answer", "critical", "Availability", where="port"),
     Alert("down-job", "Backup or job failed or is silent", "critical", "Availability", where="job"),
+    Alert("page", "Important page does not work", "critical", "Availability"),
     Alert("unreachable", "Daily check could not open the homepage", "critical", "Availability", event=lambda now, before: (e := get(now, "http", "error")) and f"Not reachable: {e}"),
     Alert("uptime", "Low uptime", "warning", "Availability", "uptime_24h", "below", 99, "Uptime was {n}% in the last 24 hours"),
     Alert("uptime-low", "Uptime not perfect", "info", "Availability", "uptime_24h", "below", 99.9, "Uptime was {n}% in the last 24 hours"),
@@ -220,6 +230,12 @@ ALERTS = [
           event=lambda now, before: "PHP errors are shown to visitors instead of only going to the log" if get(now, "wp", "errors_shown") else None),
     Alert("5xx", "Many server errors", "warning", "Errors and traffic", "http_5xx", "above", 20, "{n} server errors (5xx) yesterday"),
     Alert("php", "PHP errors", "info", "Errors and traffic", "php_errors", "above", 5, "{n} PHP errors yesterday"),
+    Alert("links", "Broken links", "info", "Links and forms", "links_broken", "above", 1, many("broken link. The page of this website shows where it is", "broken links. The page of this website shows where they are")),
+    Alert("form", "Contact form is missing", "warning", "Links and forms", event=lambda now, before: get(now, "form", "problem")),
+    Alert("mail-lost", "Test email did not arrive", "warning", "Links and forms", event=mail_test),
+    Alert("mail-spam", "Test email landed in the spam folder", "info", "Links and forms",
+          event=lambda now, before: "The test email of this website landed in the spam folder" if get(now, "mail_test", "state") == "spam" else None),
+    Alert("report", "Monthly reports are ready", "info", "Reports"),
     Alert("account", "No figures from the hosting account", "warning", "Hosting accounts", event=lambda now, before: now.get("error"), where="account"),
     Alert("disk-full", "Hosting account almost full", "critical", "Hosting accounts", "disk_pct", "above", 95, "Hosting account is {n}% full", where="account"),
     Alert("disk", "Hosting account filling up", "warning", "Hosting accounts", "disk_pct", "above", 85, "Hosting account is {n}% full", where="account"),
@@ -299,7 +315,7 @@ def evaluate(rules, m, now, before, stored=(), stamp=0):
     return sorted(found, key=lambda p: (RANK[p[2]], order[p[0]]))
 
 
-def down_rule(rules, m):
+def live_rule(rules, m, code=None):
     """The alert for "it does not work", or None when nobody wants to hear about this one."""
-    code = {"site": "down", "port": "down-port", "push": "down-job"}[m["kind"]]
+    code = code or {"site": "down", "port": "down-port", "push": "down-job"}[m["kind"]]
     return next((r for r in rules if r.code == code and r.applies(m)), None)
