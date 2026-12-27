@@ -154,7 +154,7 @@ class Board:
                 "strip": self.strip(days), "spark": self.spark(values), "current": m["last_ms"] if m["last_ok"] else None, "busy": self.engine.busy(m["id"]), "history": [(day, r, rules.php_errors(r, None)) for day, r in history[:14]],
                 "cells": self.cells(m, rec, alerts, paused), "alarms": [a for a in alerts if a["css"] != "info"], "infos": [a for a in alerts if a["css"] == "info"], "serious": m["status"] == "down" or any(a["css"] != "info" and not a["seen"] for a in alerts), "points": points,
                 "updates": sum(len(get(rec, "wp", k) or []) for k in ("plugins_to_update", "themes_to_update")) + (get(rec, "wp", "core_updates") or 0) if rec else 0,
-                "speed": get(rec, "psi", "mobile", "score"), "attention": [], "secret_missing": m["source"] == "plugin" and not m["secret"]}
+                "speed": get(rec, "psi", "mobile", "score"), "speed_desktop": get(rec, "psi", "desktop", "score"), "attention": [], "secret_missing": m["source"] == "plugin" and not m["secret"]}
         if not paused:
             if m["status"] == "down":
                 view["attention"].append({"target": f"m{m['id']}", "code": "down", "seen": self.seen(acks.active(m, self.now).get("down")), **self.down(m)})
@@ -171,7 +171,7 @@ class Board:
         out, wp = [], rec.get("wp") or {}
         mobile, desktop = get(rec, "psi", "mobile", "score"), get(rec, "psi", "desktop", "score")
         out.append(("Speed", "-", "failed" if rec.get("psi") else "", "na", get(rec, "psi", "mobile", "error") or "Not measured") if mobile is None else
-                   ("Speed", str(mobile), f"desktop {'-' if desktop is None else desktop}", "bad" if mobile < 50 else "warn" if mobile < 90 else "ok", "Google PageSpeed score, mobile"))
+                   ("Speed", str(mobile), f"desktop {'-' if desktop is None else desktop}", "bad" if mobile < 50 else "warn" if mobile < 90 else "ok", "Google PageSpeed score. The big number and the colour are for mobile"))
         inside = rec.get("plugin_error") or rec.get("ssh_error")
         if not wp:
             out.append(("WordPress", "no data" if inside else "-", "", self.colour(alerts, "no-data") if inside else "na", inside or "Not connected"))
@@ -293,9 +293,10 @@ class Board:
                                                       w=270, h=100, ymin=95, ymax=100, unit="%", label="Uptime", xlabels=ends, refs=[(99, charts.CRIT, "99%")]), "")]
         by_day = dict(history)
         records = [(d, by_day.get(d.isoformat())) for d in self.days]
-        if any(get(r, "psi", "mobile", "score") is not None for _, r in records):
-            out.append(("PageSpeed mobile, 30 days", charts.line([(i, get(r, "psi", "mobile", "score"), f"{d:%a %-d %b} · mobile {get(r, 'psi', 'mobile', 'score')}") for i, (d, r) in enumerate(records)],
-                                                                w=270, h=100, ymax=100, label="PageSpeed", xlabels=ends, refs=[(90, charts.WARN, "90")]), ""))
+        for kind in ("mobile", "desktop"):
+            if any(get(r, "psi", kind, "score") is not None for _, r in records):
+                out.append((f"PageSpeed {kind}, 30 days", charts.line([(i, get(r, "psi", kind, "score"), f"{d:%a %-d %b} · {kind} {get(r, 'psi', kind, 'score')}") for i, (d, r) in enumerate(records)],
+                                                                     w=270, h=100, ymax=100, label=f"PageSpeed {kind}", xlabels=ends, refs=[(90, charts.WARN, "90")]), ""))
         for title, code in (("Requests per day", "requests"), ("Login attempts per day", "logins")):
             values = [rules.METRICS[code].read(r, None) for _, r in records]
             if any(v is not None for v in values):
@@ -368,6 +369,7 @@ class Board:
         bad, warn = states.count("bad"), states.count("warn")
         total = [d for s in live for d in s["days"]]
         speeds = [s["speed"] for s in live if s["speed"] is not None]
+        fast, average = [s["speed_desktop"] for s in live if s["speed_desktop"] is not None], lambda scores: f"{round(sum(scores) / len(scores))}" if scores else "-"
         now_ms = [s["current"] for s in live if s["current"] is not None]
         updates, up, fleet = sum(s["updates"] for s in live), sum(s["m"]["status"] == "up" and not s["resting"] for s in live), self.percent(total)
         resting = sum(s["resting"] for s in live)
@@ -376,7 +378,7 @@ class Board:
                  ("Uptime, 30 days", f"{fleet:.2f}%" if fleet is not None else "-", "all websites together", self.level(fleet)),
                  ("Response now", f"{sorted(now_ms)[len(now_ms) // 2]:.0f} ms" if now_ms else "-", "typical website", "ok" if now_ms else "na"),
                  ("Updates waiting", str(updates), "WordPress, plugins and themes", "warn" if updates else "ok"),
-                 ("PageSpeed mobile", f"{round(sum(speeds) / len(speeds))}" if speeds else "-", f"average, lowest {min(speeds)}" if speeds else "not measured", "na" if not speeds else "ok" if min(speeds) >= 90 else "warn")]
+                 ("PageSpeed", f"{average(speeds)} / {average(fast)}" if speeds or fast else "-", f"mobile / desktop, lowest {min(speeds)}{f' / {min(fast)}' if fast else ''}" if speeds else "not measured", "na" if not speeds else "ok" if min(speeds) >= 90 else "warn")]
         failing = self.db.all("SELECT c.name, c.user_id, u.username FROM channels c JOIN users u ON u.id = c.user_id WHERE c.enabled=1 AND c.last_error != ''")
         mine = self.user.id if self.user else None
         broken = [c["name"] + ("" if c["user_id"] == mine else f" ({c['username']})") for c in failing if admin or c["user_id"] == mine]

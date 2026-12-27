@@ -4,6 +4,13 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.10.4 - 2026-12-27
+
+### Changed
+- The PageSpeed score for desktop is shown next to the one for mobile: in the tile at the top, as its own chart, and no longer cut off in the column *Speed*. The columns *Security* and *Mail* have more room as well.
+
+The WordPress plugin and the hosting script stay as they are.
+
 ## 1.10.3 - 2026-12-27
 
 ### Changed

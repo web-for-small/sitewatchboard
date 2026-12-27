@@ -425,6 +425,18 @@ def test_full_dashboard(browser, db, add, engine, channel):
     assert "Connection refused" in browser.text(f"/monitors/{m['id']}")
 
 
+def test_both_pagespeed_scores_are_shown(browser, db, add):
+    for name, mobile, desktop in (("A-site", {"score": 80}, {"score": 99}), ("B-site", {"score": 90}, {"score": 96}), ("C-site", {"score": 100}, {"error": "x"})):
+        m = add(url=f"https://{name.lower()}.example", name=name)
+        for day in (db.day(), db.day(time.time() - 86400)):
+            db.run("INSERT INTO daily VALUES (?, ?, ?)", (m["id"], day, json.dumps({"http": {"status": 200}, "psi": {"mobile": mobile, "desktop": desktop}})))
+    page = browser.text("/")
+    assert "90 / 98" in page and "mobile / desktop, lowest 80 / 96" in page and "desktop 99" in page and "desktop -" in page
+    assert page.count("PageSpeed mobile, 30 days") == 3 and page.count("PageSpeed desktop, 30 days") == 2
+    db.run("DELETE FROM daily")
+    assert "not measured" in browser.text("/")
+
+
 def test_notes_in_the_error_log_are_shown_apart(browser, db, add, engine):
     m = add(source="plugin", secret="s" * 40)
     groups = [{"msg": "Payment gateway with handle <x>", "n": 34, "fatal": False}, {"msg": "PHP Warning:  headers already sent", "n": 4, "fatal": False}]
