@@ -53,4 +53,4 @@ def test_shown_on_the_card(browser, engine, tmp_path, add):
     engine.tick()
     page = browser.text("/")
     card = page[page.index("This monitor"):]
-    assert re.search(r"<dt>CPU</dt><dd>20% of \d+ cores?</dd><dt>Memory</dt><dd>25% of 2.0 GB</dd><dt>SiteWatchBoard</dt><dd>[\d.]+% CPU · 95 MB</dd><dt>Disk used</dt>", card)
+    assert re.search(r"<dt>CPU</dt><dd>20% of \d+ cores?</dd></div><div><dt>Memory</dt><dd>25% of 2.0 GB</dd></div><div><dt>SiteWatchBoard</dt><dd>[\d.]+% CPU · 95 MB</dd></div><div><dt>Disk used</dt>", card)

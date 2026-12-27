@@ -16,7 +16,7 @@
 
 {% macro pill(state, text) %}{% if state in ("warn", "bad") %}<span class="pill {{ state }}">{{ text }}</span>{% else %}{{ text }}{% endif %}{% endmacro %}
 
-{% macro kv(rows) %}<dl>{% for k, v in rows %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% endmacro %}
+{% macro kv(rows) %}<dl>{% for k, v in rows %}<div{{ ' class="msg"'|safe if k|string|length > 40 }}><dt>{{ k }}</dt><dd>{{ v }}</dd></div>{% endfor %}</dl>{% endmacro %}
 
 {% macro buttons(m, busy=false) %}
 <div class="actions">
