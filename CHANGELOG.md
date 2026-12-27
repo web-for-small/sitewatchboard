@@ -4,6 +4,14 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.10.3 - 2026-12-27
+
+### Changed
+- The list of monthly reports shows the websites in the groups of the dashboard, in the same order. Each group can be folded.
+- *Report* and *Maintenance* are buttons now, next to *Check now* and *Edit*, on the dashboard when you open a website and on its own page.
+
+The WordPress plugin and the hosting script stay as they are.
+
 ## 1.10.2 - 2026-12-27
 
 ### Changed

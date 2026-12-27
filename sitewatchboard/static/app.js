@@ -20,6 +20,10 @@
         if (e.target.closest("a, button")) { return; }
         // the browser opens or closes it right after this click, so this one counts the other way round
         var closed = Array.from(document.querySelectorAll("details.fold")).filter(function (d) { return d === s.parentElement ? d.open : !d.open; }).map(function (d) { return d.dataset.fold; });
+        // what is folded on other pages stays folded
+        var here = Array.from(document.querySelectorAll("details.fold")).map(function (d) { return d.dataset.fold; });
+        var before = (document.cookie.match(/(?:^|; )folded=([^;]*)/) || ["", ""])[1].split(".");
+        closed = closed.concat(before.filter(function (k) { return k && here.indexOf(k) < 0; }));
         document.cookie = "folded=" + closed.join(".") + "; path=/; max-age=31536000; samesite=lax" + (location.protocol === "https:" ? "; secure" : "");
       });
     });

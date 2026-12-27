@@ -8,7 +8,6 @@
 <span class="quiet">{% if m.state == "archived" %}In the archive{% elif m.kind == "site" %}{{ s.live[1]|capitalize }}{% else %}{{ s.word }}{% endif %}{% if s.uptime is not none %} · {{ "%.2f%%"|format(s.uptime) }} uptime in 30 days{% endif %}</span></div>
 {% if m.kind == "site" %}<p class="quiet"><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.url }} ↗</a> · checked every {{ INTERVALS.get(m.interval_s, duration(m.interval_s)) }}</p>{% endif %}
 {{ ui.buttons(m, s.busy) }}
-{% if m.kind == "site" and m.state != "archived" %}<p class="quiet links"><a href="{{ url_for('report_page', monitor_id=m.id) }}">Monthly report</a>{% if me.admin %} · <a href="{{ url_for('work', monitor=m.id) }}">Plan maintenance</a>{% endif %}</p>{% endif %}
 {% if s.rest %}<p class="flash">Maintenance until {{ s.rest }}. There are no alarms, and failures do not count.</p>{% endif %}
 {% if m.status == "down" and m.state == "active" %}<p class="flash bad">Down: {{ m.last_msg }}</p>{% endif %}
 {% if report %}

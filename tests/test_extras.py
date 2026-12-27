@@ -368,7 +368,12 @@ def test_repeated_work_keeps_its_clock_time(db, add):
 def test_maintenance_page(browser, db, add, engine):
     m = add(name="My-shop")
     db.run("UPDATE monitors SET status='up', last_check=?, last_ok=NULL", (time.time(),))
-    assert f'/maintenance?monitor={m["id"]}"' in browser.text("/") and f'/maintenance?monitor={m["id"]}"' in browser.text(f"/monitors/{m['id']}")
+    job = add("push", name="Backup")
+    for page in (browser.text("/"), browser.text(f"/monitors/{m['id']}")):
+        assert page.count(f'<a class="btn" href="/maintenance?monitor={m["id"]}">Maintenance</a>') == 1 == page.count(f'<a class="btn" href="/monitors/{m["id"]}/report">Report</a>')
+    page = browser.text(f"/monitors/{job['id']}")
+    assert f"/maintenance?monitor={job['id']}" in page and ">Report</a>" not in page
+    db.run("DELETE FROM monitors WHERE id=?", (job["id"],))
     assert f'value="m{m["id"]}" selected' in browser.text(f"/maintenance?monitor={m['id']}")
     form = {"scope": f"m{m['id']}", "when": "now", "minutes": "60", "repeat": "", "note": "New server"}
     page = browser.post("/maintenance", form).get_data(as_text=True)

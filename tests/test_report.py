@@ -72,12 +72,31 @@ def test_pages(browser, db, april):
     assert browser.post(f"/monitors/{april['id']}/note", {"month": "links"}).status_code == 404 and browser.get(f"/monitors/{april['backup_id']}/report").status_code == 404
 
 
+def test_the_list_has_the_groups_of_the_dashboard(browser, db, add):
+    from sitewatchboard import forms
+    forms.add_group(db, "Customers")
+    forms.add_group(db, "Empty")
+    forms.add_group(db, "Mine")
+    db.run("UPDATE groups SET position = CASE name WHEN 'Mine' THEN 0 ELSE 5 END")
+    for name, group in (("B-site", 1), ("★ A-site", 1), ("Own-site", 3), ("Loose-site", None)):
+        m = add(url=f"https://{name.strip('★ ').lower()}.example", name=name, group_id=group)
+        db.run("INSERT INTO uptime (monitor_id, day, up_s, checks) VALUES (?, '2026-04-02', 100, 2)", (m["id"],))
+    assert [(g["name"], [r[0]["name"] for r in g["rows"]]) for g in report.overview(db, "2026-04")] == [("Mine", ["Own-site"]), ("Customers", ["★ A-site", "B-site"]), ("Other websites", ["Loose-site"])]
+    page = browser.text("/reports?month=2026-04")
+    assert page.count('<details class="fold"') == 3 == page.count('" open>') and "2 sites" in page and "Empty" not in page
+    browser.client.set_cookie("folded", "messages.r1")
+    assert browser.text("/reports?month=2026-04").count('" open>') == 2
+    db.run("UPDATE monitors SET group_id=NULL")
+    assert [g["name"] for g in report.overview(db, "2026-04")] == ["Websites"]
+
+
 def test_customers_see_only_their_own_report(person, world, db):  # noqa: F811
     for i in (world["mine"], world["other"]):
         db.run("INSERT INTO uptime (monitor_id, day, up_s, checks) VALUES (?, '2026-04-02', 100, 2)", (i,))
     b = person(monitor=[world["mine"]])
     page = b.text("/reports")
     assert "Mine-site" in page and "Other-site" not in page
+    assert ">Report</a>" in b.text(f"/monitors/{world['mine']}") and ">Maintenance</a>" not in b.text(f"/monitors/{world['mine']}")
     page = b.text(f"/monitors/{world['mine']}/report?month=2026-04")
     assert "Website report" in page and "What we did" not in page
     assert b.get(f"/monitors/{world['other']}/report?month=2026-04").status_code == 404 and b.post(f"/monitors/{world['mine']}/note", {"month": "2026-04", "note": "x"}).status_code == 404

@@ -129,6 +129,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0b0f14;border:1px so
 .box ol{margin:0;padding-left:20px}.box li{margin:5px 0}.crumb{margin:14px 0 0}.title{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}.title h2{margin:10px 0}
 .hello{text-align:center;padding:60px 14px}.hello h2{display:block;font-size:24px;color:var(--txt);text-transform:none;letter-spacing:0}
 .scroll{overflow-x:auto}.rowbar{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:center;justify-content:space-between;padding:0 16px;background:#0f1a26}.rowbar .links{grid-column:auto}
+.sums{table-layout:fixed}.sums th:first-child{width:58%}.inc.sums td:first-child{white-space:normal;overflow-wrap:anywhere}@media (max-width:380px){.sums th:first-child{width:46%}}
 /* the value stands on the right, or below its label with the full width when it is too long */
 .detail dl{display:block}.detail dl>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 14px;padding:3px 0;border-top:1px solid #ffffff0d}.detail dl>div:first-child{border-top:0}.detail dl>.msg{flex-wrap:nowrap}.detail .msg dd{flex:none}
 .detail dt,.detail dd,.card dd{overflow-wrap:anywhere;min-width:0}.card h3 a{color:var(--txt);overflow:hidden;text-overflow:ellipsis}.card .strip{margin:0 0 10px}

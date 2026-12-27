@@ -18,16 +18,20 @@
 
 {% macro kv(rows) %}<dl>{% for k, v in rows %}<div{{ ' class="msg"'|safe if k|string|length > 40 }}><dt>{{ k }}</dt><dd>{{ v }}</dd></div>{% endfor %}</dl>{% endmacro %}
 
+{% macro more(m) %}{% if m.kind == "site" %}<a class="btn" href="{{ url_for('report_page', monitor_id=m.id) }}">Report</a>
+{% endif %}{% if me.admin %}<a class="btn" href="{{ url_for('work', monitor=m.id) }}">Maintenance</a>{% endif %}{% endmacro %}
 {% macro buttons(m, busy=false) %}
 <div class="actions">
 {% if m.state == "active" %}
 {% if m.kind != "push" and me.can("check") %}{{ action(url_for("monitor_action", monitor_id=m.id, action="check"), "Checking…" if busy else "Check now") }}{% endif %}
 {% if me.can("edit") %}<a class="btn" href="{{ url_for('monitor_edit', monitor_id=m.id) }}">Edit</a>{% endif %}
+{{ more(m) }}
 {% if me.can("pause") %}{{ action(url_for("monitor_action", monitor_id=m.id, action="pause"), "Pause") }}{% endif %}
 {% if me.admin %}{{ action(url_for("monitor_action", monitor_id=m.id, action="archive"), "Archive") }}{% endif %}
 {% elif m.state == "paused" %}
 {% if me.can("pause") %}{{ action(url_for("monitor_action", monitor_id=m.id, action="resume"), "Resume", "primary") }}{% endif %}
 {% if me.can("edit") %}<a class="btn" href="{{ url_for('monitor_edit', monitor_id=m.id) }}">Edit</a>{% endif %}
+{{ more(m) }}
 {% if me.admin %}{{ action(url_for("monitor_action", monitor_id=m.id, action="archive"), "Archive") }}{% endif %}
 {% else %}
 {{ action(url_for("monitor_action", monitor_id=m.id, action="restore"), "Restore", "primary") }}

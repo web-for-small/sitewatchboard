@@ -321,7 +321,7 @@ def create_app(db, engine, setup_code=None):
     @app.get("/reports")
     def report_list():
         month, found = wanted_month()
-        return render_template("reports.html", month=month, months=[(x, report.title(x)) for x in found], rows=report.overview(db, month, g.user.scope()))
+        return render_template("reports.html", month=month, months=[(x, report.title(x)) for x in found], groups=report.overview(db, month, g.user.scope()), folded=set(request.cookies.get("folded", "").split(".")))
 
     @app.get("/monitors/<int:monitor_id>/report")
     def report_page(monitor_id):

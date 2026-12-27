@@ -31,7 +31,7 @@
 {% endfor %}
 <div class="c notes{{ " none" if not s.serious }}" data-l="Notes">{% for a in s.attention if not a.seen and a.css != "info" %}<div title="{{ a.text }}"><span class="tag {{ a.css }}">{{ a.kind }}</span>{{ a.text }}</div>{% else %}<span class="quiet">{{ "Paused" if s.paused else s.infos|length ~ " for information" if s.infos else "Acknowledged" if s.attention else "All good" if s.rec else "Checking…" }}</span>{% endfor %}</div>
 </summary>
-<div class="rowbar">{{ ui.buttons(s.m, s.busy) }}<span class="links"><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">Open website ↗</a> · {% if me.admin %}<a href="{{ url_for('work', monitor=s.id) }}">Plan maintenance</a> · {% endif %}<a href="{{ url_for('monitor', monitor_id=s.id) }}">Full page</a></span></div>
+<div class="rowbar">{{ ui.buttons(s.m, s.busy) }}<span class="links"><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">Open website ↗</a> · <a href="{{ url_for('monitor', monitor_id=s.id) }}">Full page</a></span></div>
 {{ ui.site_detail(s) }}
 </details>
 {% endfor %}

@@ -132,11 +132,14 @@ def build(db, m, month):
 
 
 def overview(db, month, scope=""):
-    """[(website, uptime, outages)] for the list of reports."""
+    """The list of reports in the groups of the dashboard: [{"name", "key", "rows": [(website, uptime, outages)]}]."""
     start, end = _span(db, month)
-    out = []
+    rows, out = [], []
     for m in db.all(f"SELECT * FROM monitors m WHERE kind='site' AND state != 'archived'{scope} ORDER BY name NOT LIKE '★%', name COLLATE NOCASE"):
         seen = _uptime(db, m["id"], month)
         if seen["checks"] or seen["up"] or seen["down"]:
-            out.append((m, percent(seen["up"], seen["down"]), db.one("SELECT count(*) FROM outages WHERE monitor_id=? AND started < ? AND (ended IS NULL OR ended > ?)", (m["id"], end, start))[0]))
+            rows.append((m, percent(seen["up"], seen["down"]), db.one("SELECT count(*) FROM outages WHERE monitor_id=? AND started < ? AND (ended IS NULL OR ended > ?)", (m["id"], end, start))[0]))
+    for g in [*db.all("SELECT * FROM groups ORDER BY position, id"), None]:
+        if members := [r for r in rows if r[0]["group_id"] == (g["id"] if g else None)]:
+            out.append({"name": g["name"] if g else "Other websites" if out else "Websites", "key": f"r{g['id'] if g else 0}", "rows": members})
     return out
