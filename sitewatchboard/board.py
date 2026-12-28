@@ -4,11 +4,12 @@ import html
 import json
 import os
 import re
+import shutil
 import time
 
 from markupsafe import Markup
 
-from . import acks, charts, links, maintenance, rules
+from . import __version__, acks, charts, links, maintenance, rules
 from .engine import disk_state, duration
 from .health import CONNECTOR, get, skipped, strip, updates_text
 
@@ -331,10 +332,67 @@ class Board:
                 "checked": self.ago(data["checked"]) if data else "never", "attention": alerts}
 
     def self_card(self):
-        (disk, pct), size = disk_state(self.engine.data_dir), sum(os.path.getsize(p) for p in (self.db.path, self.db.path + "-wal") if os.path.exists(p)) / 1e6
+        disk, pct = disk_state(self.engine.data_dir)
         state = "bad" if self.engine.offline else disk
         return {"state": state, "word": "No internet connection" if self.engine.offline else "Disk almost full" if disk != "ok" else "OK",
-                "rows": [*self.engine.usage.rows(), ("Disk used", f"{pct:.0f}%"), ("Database", f"{size:.1f} MB"), ("Outside watchdog", "on" if self.db.get("watchdog_url") else "not set")]}
+                "rows": [*self.engine.usage.rows(), ("Disk used", f"{pct:.0f}%"), ("Database", f"{self.db.size() / 1e6:.1f} MB"), ("Outside watchdog", "on" if self.db.get("watchdog_url") else "not set")]}
+
+    def self_charts(self):
+        """The server in the last 24 hours (half-hour averages) and in the last 30 days (one value per day)."""
+        step, count = 1800, 48
+        start = (int(self.now) // step + 1) * step - step * count
+        rows = {r["b"]: r for r in self.db.all("""SELECT (ts - ?) / ? AS b, avg(cpu) AS cpu, min(cpu) AS low, max(cpu) AS high, avg(own_cpu) AS own_cpu, avg(memory) AS memory, avg(own_memory) AS own_memory
+                                                  FROM usage WHERE ts >= ? GROUP BY b""", (start, step, start))}
+        cpu, band, memory = [], [], []
+        for i in range(count):
+            r, clock = rows.get(i), self.local(start + i * step, "%H:%M")
+            has_cpu, has_memory = r and r["cpu"] is not None, r and r["memory"] is not None
+            cpu.append((i, r["cpu"], f"{clock} · average {r['cpu']:.0f}% · {r['low']:.0f} to {r['high']:.0f}% · SiteWatchBoard {r['own_cpu']:.1f}%") if has_cpu else (i, None, f"{clock} · no data"))
+            band.append((r["low"], r["high"]) if has_cpu else (None, None))
+            memory.append((i, r["memory"], f"{clock} · {r['memory']:.0f}%" + (f" · SiteWatchBoard {r['own_memory'] / 2**20:.0f} MB" if r["own_memory"] else "")) if has_memory else (i, None, f"{clock} · no data"))
+        hours, ends = [(0, self.local(start, "%H:%M")), (24, self.local(start + 24 * step, "%H:%M")), (47, "now")], [(0, f"{self.days[0]:%-d %b}"), (29, "today")]
+        days = {self.db.day(r["ts"]): r for r in self.db.all("SELECT ts, disk, size FROM usage WHERE ts IN (SELECT max(ts) FROM usage GROUP BY ts / 3600) ORDER BY ts")}         # the last value of each day
+        seen = [(d, days.get(d.isoformat())) for d in self.days]
+        out = [("CPU, last 24 hours", charts.both(cpu, wide=(560, 120), label="CPU", xlabels=hours, band=band, ymax=100, unit="%"), "Line: 30-minute average. Band: quietest to busiest 5 minutes."),
+               ("Memory, last 24 hours", charts.line(memory, w=270, h=100, ymax=100, unit="%", label="Memory", xlabels=hours), ""),
+               ("Disk used, 30 days", charts.line([(i, r["disk"] if r else None, f"{d:%a %-d %b} · " + (f"{r['disk']:.0f}%" if r else "no data")) for i, (d, r) in enumerate(seen)],
+                                                  w=270, h=100, ymax=100, unit="%", label="Disk used", xlabels=ends, refs=[(90, charts.CRIT, "90%")]), ""),
+               ("Size of the database, 30 days", charts.line([(i, r["size"] / 1e6 if r else None, f"{d:%a %-d %b} · " + (f"{r['size'] / 1e6:.1f} MB" if r else "no data")) for i, (d, r) in enumerate(seen)],
+                                                             w=270, h=100, label="Size of the database", xlabels=ends), "In MB")]
+        return [(title, Markup(svg), note) for title, svg, note in out]
+
+    def self_page(self):
+        """Everything about the server this runs on and about the app itself."""
+        one, now, seen, engine = self.db.one, self.now, self.engine.usage.now(), self.engine
+        disk = shutil.disk_usage(engine.data_dir)
+        size = lambda n: f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB"
+        server = [r for r in engine.usage.rows() if r[0] != "SiteWatchBoard"] + [("Disk", f"{100 * disk.used / disk.total:.0f}% of {size(disk.total)}"), ("Free on the disk", size(disk.free))]
+        if "load" in seen:
+            server += [("Load, 1, 5 and 15 minutes", " · ".join(f"{n:.2f}" for n in seen["load"])), ("Running for", duration(seen["server_s"]))]
+        app = [("Version", __version__), ("Running for", duration(now - engine.started))] + [("CPU and memory", value) for name, value in engine.usage.rows() if name == "SiteWatchBoard"] + [("Database", size(self.db.size()))]
+        kinds = {r["kind"]: r["n"] for r in self.db.all("SELECT kind, count(*) AS n FROM monitors WHERE state='active' GROUP BY kind")}
+        hour = one("SELECT count(*) AS n, total(NOT ok) AS bad FROM checks WHERE ts > ?", (now - 3600,))
+        day = one("SELECT total(checks) AS n, total(failed) AS bad FROM hourly WHERE hour > ?", (now - 86400,))
+        amount = lambda r: f"{r['n']:,.0f}" + (f" · {r['bad']:,.0f} failed" if r["bad"] else "")
+        done = one("SELECT count(*) FROM daily d JOIN monitors m ON m.id = d.monitor_id WHERE d.day=? AND m.state='active' AND m.kind='site'", (self.today.isoformat(),))[0]
+        checks = [("Watched now", ", ".join(f"{kinds[k]} {name}{'s' if kinds[k] != 1 else ''}" for k, name in (("site", "website"), ("push", "job"), ("port", "server port")) if k in kinds) or "nothing"),
+                  ("Last check", self.ago(one("SELECT max(last_check) FROM monitors")[0])), ("Last hour", amount(hour)), ("Last 24 hours", amount(day)),
+                  ("Daily check", f"at {self.db.get('daily_time')}, {done} of {kinds.get('site', 0)} done today"), ("Working on now", len(engine.running) + len(engine.running_daily) or "nothing")]
+        sent = one("SELECT count(*) AS n, total(last_error != '') AS bad, max(last_ok) AS last FROM channels WHERE enabled=1")
+        waiting = one("SELECT count(*) FROM outbox")[0]
+        watchdog = "not set" if not self.db.get("watchdog_url") else "not called yet" if not engine.watchdog else f"{'did not answer' if engine.watchdog[1] else 'answered'} {self.ago(engine.watchdog[0])}"
+        safety = [("Internet connection", "down" if engine.offline else "OK"), ("Outside watchdog", watchdog), ("Notifications", f"{sent['n']} on" + (f", {sent['bad']:.0f} not working" if sent["bad"] else "") if sent["n"] else "nobody gets any"),
+                  ("Last message sent", self.ago(sent["last"])), ("Messages waiting", waiting or "none")]
+        if self.db.get("mailbox"):
+            safety.append(("Test mailbox", self.db.get("mailbox_error") or "OK"))
+        first = one("SELECT min(ts) FROM checks")[0]
+        stored = [("Single checks", f"{one('SELECT count(*) FROM checks')[0]:,}" + (f" since {self.local(first, '%-d %b')}" if first else "")), ("Kept for", f"{self.db.get('keep_checks')} days"),
+                  ("Averages per hour", f"{one('SELECT count(*) FROM hourly')[0]:,}"), ("Days with a health check", f"{one('SELECT count(*) FROM daily')[0]:,}"), ("Outages", f"{one('SELECT count(*) FROM outages')[0]:,}")]
+        # a longer gap between two rows: the app or its server was off, so nothing was watched
+        gaps = self.db.all("SELECT * FROM (SELECT lag(ts) OVER (ORDER BY ts) AS last, ts FROM usage) WHERE ts - last > 900 ORDER BY ts DESC LIMIT 20")
+        since = one("SELECT min(ts) FROM usage")[0]
+        return {**self.self_card(), "charts": self.self_charts(), "boxes": [("Server", server), ("SiteWatchBoard", app), ("Checks", checks), ("If something goes wrong", safety), ("Stored results", stored)],
+                "since": self.local(since, "%-d %b") if since else "", "gaps": [(self.local(r["last"]), self.local(r["ts"]), duration(r["ts"] - r["last"])) for r in gaps]}
 
     # ---------- pages ----------
     def outages(self, days=14, monitor_id=None, limit=30):

@@ -4,6 +4,13 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.11.0 - 2026-12-28
+
+### Added
+- *This monitor* on the dashboard opens a page of its own: CPU and memory in the last 24 hours, disk and database in the last 30 days, how many checks ran, if the outside watchdog and the notifications work, and times when nothing was watched. The charts start empty and fill from now on.
+
+The database gets one new table. A copy of the old one is made first, as always. The WordPress plugin and the hosting script stay as they are.
+
 ## 1.10.4 - 2026-12-27
 
 ### Changed

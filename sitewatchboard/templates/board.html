@@ -50,7 +50,7 @@
 <div class="cards">
 {% for c in b.cards %}<div class="card" id="card-{{ c.id }}"><h3><span class="dot {{ c.state }}"></span><a href="{{ url_for('monitor', monitor_id=c.id) }}">{{ c.name }}</a></h3><div class="big">{{ c.word }}</div>{{ c.strip }}{{ ui.kv(c.rows) }}</div>{% endfor %}
 {% for c in b.accounts %}<div class="card" id="account-{{ c.id }}"><h3><span class="dot {{ c.state }}"></span><a href="{{ url_for('hosting') }}">{{ c.name }}</a></h3><div class="big">{{ c.word }}</div>{{ ui.kv(c.rows) }}</div>{% endfor %}
-{% if b.me %}<div class="card"><h3><span class="dot {{ b.me.state }}"></span>This monitor</h3><div class="big">{{ b.me.word }}</div>{{ ui.kv(b.me.rows) }}</div>{% endif %}
+{% if b.me %}<div class="card"><h3><span class="dot {{ b.me.state }}"></span><a href="{{ url_for('this_monitor') }}">This monitor</a></h3><div class="big">{{ b.me.word }}</div>{{ ui.kv(b.me.rows) }}</div>{% endif %}
 </div>
 </details>
 {% endif %}

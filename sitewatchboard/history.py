@@ -6,7 +6,7 @@ import datetime as dt
 import json
 import time
 
-from . import health, rules
+from . import health, rules, usage
 
 KEEP = {"keep_checks": (2, 400), "keep_hours": (2, 3650), "keep_days": (62, 3650)}       # allowed days
 SUMS = "checks = checks + excluded.checks, failed = failed + excluded.failed, timed = timed + excluded.timed, ms_sum = ms_sum + excluded.ms_sum, ms_min = {t}, ms_max = {u}"
@@ -82,6 +82,7 @@ def cleanup(db, now=None):
     with db.write() as con:
         con.execute("DELETE FROM checks WHERE ts < ?", (now - keep["keep_checks"] * 86400,))
         con.execute("DELETE FROM hourly WHERE hour < ?", (now - keep["keep_hours"] * 86400,))
+        con.execute("DELETE FROM usage WHERE ts < ?", (now - usage.KEEP_S,))
         if not keep["keep_days"]:
             return                      # days are kept for good
         limit = dt.date.fromisoformat(db.day(now - keep["keep_days"] * 86400)).strftime("%Y-%m")       # this month is not over the limit completely

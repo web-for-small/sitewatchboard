@@ -1,5 +1,7 @@
 import re
+import time
 
+from sitewatchboard import history
 from sitewatchboard.usage import Usage
 
 
@@ -54,3 +56,37 @@ def test_shown_on_the_card(browser, engine, tmp_path, add):
     page = browser.text("/")
     card = page[page.index("This monitor"):]
     assert re.search(r"<dt>CPU</dt><dd>20% of \d+ cores?</dd></div><div><dt>Memory</dt><dd>25% of 2.0 GB</dd></div><div><dt>SiteWatchBoard</dt><dd>[\d.]+% CPU · 95 MB</dd></div><div><dt>Disk used</dt>", card)
+
+
+def test_page_of_this_monitor(browser, db, engine, tmp_path, add):
+    add()
+    now = time.time()
+    folder = proc(tmp_path)
+    (folder / "loadavg").write_text("0.12 0.08 0.05 1/200 5\n")
+    (folder / "uptime").write_text("180000.5 300000.1\n")
+    engine.usage = Usage(str(folder))
+    page = browser.text("/this-monitor")
+    assert "The first values come five minutes after the start." in page and "Collecting data" in page and "not set" in page and "0.12 · 0.08 · 0.05" in page and "2 d 2 h" in page
+    assert '<a href="/this-monitor">This monitor</a>' in browser.text("/")
+    for ago in (7200, 6900, 3000, 2700):            # more than an hour is missing in between
+        db.run("INSERT INTO usage VALUES (?, 20, 1.5, 40, 1e8, 30, 2e6)", (int(now - ago),))
+    db.set(watchdog_url="https://watchdog.example")
+    engine.watchdog = (now - 60, "")
+    page = browser.text("/this-monitor")
+    assert "1 h 5 min" in page and page.count("<tr><td>") == 1 and "average 20%" in page and "answered 1 min ago" in page
+    engine.watchdog = (now - 60, "Timeout")
+    assert "did not answer" in browser.text("/this-monitor")
+
+
+def test_use_is_stored_every_five_minutes(db, engine, tmp_path):
+    engine.usage, now = Usage(str(proc(tmp_path))), time.time()
+    engine.last_usage = now
+    engine.tick(now + 10)
+    assert not db.all("SELECT * FROM usage")
+    engine.tick(now + 301)
+    engine.tick(now + 310)
+    rows = db.all("SELECT * FROM usage")
+    assert len(rows) == 1 and rows[0]["cpu"] is None and round(rows[0]["memory"]) == 25 and rows[0]["disk"] > 0 and rows[0]["size"] > 0
+    db.run("INSERT INTO usage (ts) VALUES (?)", (int(now - 31 * 86400),))
+    history.cleanup(db, now)
+    assert db.one("SELECT count(*) FROM usage")[0] == 1

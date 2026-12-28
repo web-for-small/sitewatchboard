@@ -12,7 +12,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 from . import acks, health, history, links, mailbox, maintenance, net, notify, rules
-from .usage import Usage
+from .usage import WINDOW_S, Usage
 
 RETRY_S = 30                    # after a failed check, and until the website or server works again, it is checked this often
 PRIORITY = {"critical": 5, "warning": 4, "info": 2}
@@ -77,6 +77,8 @@ class Engine:
         self.last_watchdog = self.last_cleanup = self.last_mailbox = 0.0
         self._online = (0.0, True)
         self.usage = Usage()
+        self.started = self.last_usage = time.time()
+        self.watchdog = None            # (when, error) of the last call to the outside watchdog
         self.stopping = threading.Event()
 
     # ---------- threads ----------
@@ -144,6 +146,10 @@ class Engine:
         self._links(now)
         self._mail_tests(now)
         self._month_end(now)
+        if now - self.last_usage >= WINDOW_S:
+            self.last_usage = now
+            seen = self.usage.now()
+            self.db.run("INSERT OR REPLACE INTO usage VALUES (?, ?, ?, ?, ?, ?, ?)", (int(now), *(seen.get(k) for k in ("cpu", "own_cpu", "memory", "own_memory")), disk_state(self.data_dir)[1], self.db.size()))
         url = self.db.get("watchdog_url")
         if url and now - self.last_watchdog >= 300:
             self.last_watchdog = now
@@ -171,7 +177,9 @@ class Engine:
                 net.fetch(url.rstrip("/") + "/fail", "POST", data=f"Disk is {full:.0f}% full".encode(), timeout=15)
             else:
                 net.fetch(url, timeout=15)
+            self.watchdog = (time.time(), "")
         except net.NetError as e:
+            self.watchdog = (time.time(), str(e))
             print(f"Watchdog address did not answer: {e}", flush=True)
 
     # ---------- uptime ----------

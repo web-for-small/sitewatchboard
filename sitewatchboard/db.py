@@ -119,6 +119,10 @@ MIGRATIONS = [
     CREATE TABLE maintenance (id INTEGER PRIMARY KEY, note TEXT NOT NULL DEFAULT '', starts REAL NOT NULL, ends REAL NOT NULL, repeat TEXT NOT NULL DEFAULT '' CHECK (repeat IN ('', 'daily', 'weekly')),
         group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE, monitor_id INTEGER REFERENCES monitors(id) ON DELETE CASCADE);
     """,
+    # 9: how busy the server was, one row every five minutes
+    """
+    CREATE TABLE usage (ts INTEGER PRIMARY KEY, cpu REAL, own_cpu REAL, memory REAL, own_memory REAL, disk REAL, size REAL);
+    """,
 ]
 
 DEFAULTS = {
@@ -200,6 +204,10 @@ class Database:
                 if con.in_transaction:
                     con.execute("ROLLBACK")
                 raise
+
+    def size(self):
+        """Bytes on the disk."""
+        return sum(os.path.getsize(p) for p in (self.path, self.path + "-wal") if os.path.exists(p))
 
     # ---------- settings ----------
     def get(self, key):

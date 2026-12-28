@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% import "macros.html" as ui with context %}
+{% block title %}This monitor · {{ board_name }}{% endblock %}
+{% block body %} data-refresh="60"{% endblock %}
+{% block content %}
+<p class="crumb"><a href="{{ url_for('index') }}">← Dashboard</a></p>
+<div class="title"><span class="dot {{ s.state }}"></span><h2 class="big">This monitor</h2><span class="quiet">{{ s.word }}</span></div>
+<p class="quiet">The server that SiteWatchBoard runs on, and SiteWatchBoard itself.</p>
+{{ ui.boxes(s.charts, s.boxes) }}
+<h2>Times without checks</h2>
+{% if s.gaps %}<p class="quiet">SiteWatchBoard or its server was off, so nothing was watched.</p>
+<div class="scroll"><table class="inc"><tr><th>From</th><th>Until</th><th>Length</th></tr>
+{% for start, end, length in s.gaps %}<tr><td>{{ start }}</td><td>{{ end }}</td><td>{{ length }}</td></tr>{% endfor %}</table></div>
+{% elif s.since %}<p class="quiet">None since {{ s.since }}. Breaks of more than 15 minutes in the last 30 days are listed here.</p>
+{% else %}<p class="quiet">The first values come five minutes after the start.</p>{% endif %}
+{% endblock %}
