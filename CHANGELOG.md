@@ -4,6 +4,14 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.11.1 - 2026-12-28
+
+### Changed
+- The monthly report names failed checks that were too short to count as an outage (*Short interruptions*). They always lowered the percentage, so a report could show 99.96% and no outage without a reason.
+- The monthly report says it clearer when links were checked: "80 checked, none broken" instead of "none among 80".
+
+The WordPress plugin and the hosting script stay as they are.
+
 ## 1.11.0 - 2026-12-28
 
 ### Added

@@ -31,7 +31,7 @@ def _span(db, month):
 
 
 def _uptime(db, monitor_id, month):
-    return db.one("SELECT total(up_s) AS up, total(down_s) AS down, coalesce(sum(checks), 0) AS checks, total(ms_sum) AS ms, coalesce(sum(timed), 0) AS timed FROM uptime WHERE monitor_id=? AND substr(day, 1, 7)=?", (monitor_id, month))
+    return db.one("SELECT total(up_s) AS up, total(down_s) AS down, coalesce(sum(checks), 0) AS checks, coalesce(sum(failed), 0) AS failed, total(ms_sum) AS ms, coalesce(sum(timed), 0) AS timed FROM uptime WHERE monitor_id=? AND substr(day, 1, 7)=?", (monitor_id, month))
 
 
 def _updates(records):
@@ -75,6 +75,12 @@ def build(db, m, month):
     rows = [("Checks", f"{seen['checks']:,}"), ("Average answer time", f"{seen['ms'] / seen['timed']:.0f} ms" if seen["timed"] else "-"), ("Outages", str(len(outages)) if outages else "none")]
     if outages:
         rows.append(("Longest outage", duration(max((o["ended"] or end) - o["started"] for o in outages))))
+    # failures that never became an outage lower the percentage too, so they are named
+    short = seen["down"] - sum(min(o["ended"] or end, end) - max(o["started"], start) for o in outages)
+    if not outages and seen["failed"]:
+        rows.append(("Short interruptions", f"{seen['failed']:,} failed check{'s' if seen['failed'] != 1 else ''}, too short to count as an outage"))
+    elif outages and short >= 60:
+        rows.append(("Short interruptions", f"{duration(short)} in all, too short to count as outages"))
     if rest:
         rows.append(("Planned work", f"{duration(rest)}, failures in that time are not counted"))
     out["sections"].append(("Availability", rows))
@@ -116,7 +122,7 @@ def build(db, m, month):
 
     rows = []
     if last.get("links"):
-        rows.append(("Broken links", str(last["links"]["broken"]) if last["links"]["broken"] else f"none among {last['links']['links']}"))
+        rows.append(("Links on the website", f"{last['links']['links']:,} checked, {last['links']['broken'] or 'none'} broken"))
     if last.get("form"):
         rows.append(("Contact form", last["form"]["problem"] or "is on its page"))
     if test := last.get("mail_test"):

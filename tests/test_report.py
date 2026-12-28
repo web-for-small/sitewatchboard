@@ -41,7 +41,7 @@ def test_report(db, april):
     assert r["updates"] == [("1 April", "seo (plugin)"), ("3 April", "WordPress 7.0 to 7.1")]
     assert rows["Longest outage"] == "1 h 0 min" and rows["Average answer time"] == "100 ms" and rows["Planned work"].startswith("2 h 0 min") and rows["Updates waiting now"] == "1"
     assert rows["WordPress files compared with the original"] == "30 times, no changes" and rows["Login attempts"] == "150" and rows["Requests to the server"] == "3,000" and rows["Google score on phones"] == "90 of 100, 61 at the start of the month"
-    assert rows["Broken links"] == "none among 80" and rows["Contact form"] == "is on its page" and rows["Domain name paid for"] == "200 more days"
+    assert rows["Links on the website"] == "80 checked, none broken" and rows["Contact form"] == "is on its page" and rows["Domain name paid for"] == "200 more days"
 
 
 def test_a_website_without_wordpress(db, add):
@@ -50,6 +50,20 @@ def test_a_website_without_wordpress(db, add):
     r = report.build(db, m, db.day()[:7])
     assert r["uptime"] == 100 and r["partial"] and r["updates"] is None and r["backups"] is None and [name for name, _ in r["sections"]] == ["Availability"]
     assert report.build(db, m, "2020-01")["uptime"] is None
+
+
+def test_short_interruptions_are_named(db, add, april):
+    row = lambda m, month: {k: v for k, v in report.build(db, m, month)["sections"][0][1]}.get("Short interruptions")
+    assert row(april, "2026-04") is None        # all the time down belongs to the outage
+    db.run("UPDATE uptime SET down_s=300, failed=1 WHERE monitor_id=? AND day='2026-04-12'", (april["id"],))
+    assert row(april, "2026-04") == "5 min in all, too short to count as outages"
+    m = add(name="Other", url="https://other.example/")
+    db.run("INSERT INTO uptime (monitor_id, day, up_s, down_s, checks, failed) VALUES (?, '2026-04-02', 86101, 299, 289, 1)", (m["id"],))
+    assert row(m, "2026-04") == "1 failed check, too short to count as an outage"
+    db.run("UPDATE uptime SET failed=2 WHERE monitor_id=?", (m["id"],))
+    assert row(m, "2026-04") == "2 failed checks, too short to count as an outage"
+    db.run("UPDATE uptime SET failed=0, down_s=0 WHERE monitor_id=?", (m["id"],))
+    assert row(m, "2026-04") is None
 
 
 def test_uptime_is_never_rounded_up():
