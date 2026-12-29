@@ -407,6 +407,20 @@ def test_a_bad_import_changes_nothing(browser, db):
     assert "Nothing was imported" in page and not one(db) and not one(db, "SELECT * FROM groups")
 
 
+@pytest.mark.parametrize("wrong", [{"skip": "{"}, {"pages": "[x"}, {"source": ["none"]}, {"kind": "port", "host": ["a"], "port": 1}])
+def test_import_with_a_value_of_the_wrong_kind(browser, db, wrong):
+    data = {"sitewatchboard_export": 1, "groups": ["G"], "monitors": [{"kind": "site", "name": "a", "url": "https://ok.example", "interval_s": 120, "source": "none", **wrong}]}
+    page = browser.client.post("/settings/import", data={"csrf": browser.token(), "file": (io.BytesIO(json.dumps(data).encode()), "x.json")}, follow_redirects=True).get_data(as_text=True)
+    assert "Nothing was imported" in page and not one(db) and not one(db, "SELECT * FROM groups")
+
+
+def test_a_form_without_a_page_before_it_is_refused(browser):
+    fresh = browser.client.application.test_client()
+    for token in ("-", "", "None"):
+        assert fresh.post("/login", data={"username": SETUP["username"], "password": SETUP["password"], "csrf": token}).headers["Location"] == "/login"
+        assert fresh.get("/").status_code == 302
+
+
 def test_full_dashboard(browser, db, add, engine, channel):
     """Everything the daily check can deliver has to appear without breaking the page."""
     m = add(source="plugin", secret="s" * 40)

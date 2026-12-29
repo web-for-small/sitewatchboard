@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import zipfile
@@ -121,7 +122,7 @@ def create_app(db, engine, setup_code=None):
             return redirect(url_for("login"))
         if g.user and not g.user.admin and name not in accounts.LIMITED:
             abort(404)
-        if request.method == "POST" and not accounts.same(session.get("csrf", "-"), request.form.get("csrf", "")):
+        if request.method == "POST" and not (session.get("csrf") and accounts.same(session["csrf"], request.form.get("csrf", ""))):
             flash("The page was open for too long. Please try again.", "bad")
             return redirect(request.path if name in OPEN_PAGES else url_for("index"))
         if g.user and not g.user.two_step and name not in accounts.WITHOUT_TWO_STEP and db.get("require_two_step"):
@@ -896,6 +897,8 @@ def create_app(db, engine, setup_code=None):
                 flash(note, "warn")
         except forms.FormError as e:
             flash(str(e), "bad")
+        except (ValueError, TypeError, KeyError, AttributeError, sqlite3.InterfaceError, sqlite3.ProgrammingError):     # a value of the wrong kind
+            flash("The file is damaged. Nothing was imported.", "bad")
         return redirect(url_for("settings"))
 
     app.net = net

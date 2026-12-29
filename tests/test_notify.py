@@ -271,3 +271,12 @@ def test_a_slow_person_does_not_hold_up_the_others(db, engine, add_monitor, monk
     finally:
         free.set()
         engine.stop()
+
+
+def test_a_long_queue_of_a_broken_channel_does_not_delay_others(db, site):
+    broken, good = add(db, "webhook", {"url": "http://127.0.0.1:1/"}), add(db, "webhook", {"url": site.url})
+    with db.write() as con:
+        for _ in range(80):
+            notify.add(con, broken, MESSAGE)
+        notify.add(con, good, MESSAGE)
+    assert notify.deliver(db) == 1 and len(site.seen) == 1

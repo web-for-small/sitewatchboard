@@ -74,6 +74,7 @@ class Engine:
         self.guard = threading.Lock()
         self.offline = False
         self.last_tick = 0.0
+        self.broken = {}                # {part of the regular work: failing since}
         self.last_watchdog = self.last_cleanup = self.last_mailbox = 0.0
         self._online = (0.0, True)
         self.usage = Usage()
@@ -132,7 +133,18 @@ class Engine:
 
     def tick(self, now=None):
         now = now or time.time()
-        self.usage.sample()
+        for name, work in (("server figures", self._usage), ("checks", self._checks), ("overdue reports", self._overdue_reports), ("reminders", self._reminders), ("daily check", self._daily),
+                           ("links", self._links), ("test emails", self._mail_tests), ("monthly reports", self._month_end), ("cleanup", self._cleanup), ("watchdog", self._watchdog)):
+            try:
+                work(now)
+                self.broken.pop(name, None)
+            except Exception:           # one broken part must not stop the others
+                if name not in self.broken:
+                    traceback.print_exc()
+                self.broken.setdefault(name, time.time())
+        self.last_tick = time.time()
+
+    def _checks(self, now):
         for m in self.db.all("SELECT * FROM monitors WHERE state='active' AND kind IN ('site', 'port')"):
             wait = min(RETRY_S, m["interval_s"]) if m["status"] in ("pending", "down") else m["interval_s"]
             if now >= (m["last_check"] or 0) + wait and now >= self.hold.get(("up", m["id"]), 0):
@@ -140,27 +152,31 @@ class Engine:
             if m["pages"] != "[]" and m["status"] == "up" and now >= self.next_pages.get(m["id"], 0):
                 self.next_pages[m["id"]] = now + PAGES_S
                 self._submit(self.checks, self.running, ("pages", m["id"]), self.run_pages, m["id"])
-        self._overdue_reports(now)
-        self._reminders(now)
-        self._daily(now)
-        self._links(now)
-        self._mail_tests(now)
-        self._month_end(now)
+
+    def _usage(self, now):
+        self.usage.sample()
         if now - self.last_usage >= WINDOW_S:
             self.last_usage = now
             seen = self.usage.now()
             self.db.run("INSERT OR REPLACE INTO usage VALUES (?, ?, ?, ?, ?, ?, ?)", (int(now), *(seen.get(k) for k in ("cpu", "own_cpu", "memory", "own_memory")), disk_state(self.data_dir)[1], self.db.size()))
+
+    def _watchdog(self, now):
         url = self.db.get("watchdog_url")
         if url and now - self.last_watchdog >= 300:
             self.last_watchdog = now
             self._submit(self.checks, self.running, ("watchdog",), self.ping_watchdog, url)
+
+    def _cleanup(self, now):
         if now - self.last_cleanup >= 6 * 3600:
             self.last_cleanup = now
             history.cleanup(self.db, now)
-        self.last_tick = time.time()
+
+    def failing(self):
+        """Parts of the regular work that have not worked for two minutes."""
+        return [name for name, since in list(self.broken.items()) if time.time() - since > 120]
 
     def healthy(self):
-        return time.time() - self.last_tick < 60
+        return time.time() - self.last_tick < 60 and not self.failing()
 
     def online(self):
         when, answer = self._online
@@ -172,9 +188,10 @@ class Engine:
 
     def ping_watchdog(self, url):
         state, full = disk_state(self.data_dir)
+        trouble = [f"Disk is {full:.0f}% full"] * (state == "bad") + [f"Not working: {name}" for name in self.failing()]
         try:
-            if state == "bad":
-                net.fetch(url.rstrip("/") + "/fail", "POST", data=f"Disk is {full:.0f}% full".encode(), timeout=15)
+            if trouble:
+                net.fetch(url.rstrip("/") + "/fail", "POST", data=", ".join(trouble).encode(), timeout=15)
             else:
                 net.fetch(url, timeout=15)
             self.watchdog = (time.time(), "")

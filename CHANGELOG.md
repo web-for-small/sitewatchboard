@@ -4,6 +4,18 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.11.3 - 2026-12-29
+
+### Fixed
+- The blacklist check asks the servers of a blacklist itself when the DNS server of your network gets no true answer. Spamhaus refuses big public DNS servers such as 8.8.8.8, and one kind of refusal looked like "not listed". A blacklist that still does not answer is now named on the page of the website.
+- When one part of the regular work fails, for example the daily check, the other parts go on. If it lasts longer than two minutes, *This monitor* shows it and the outside watchdog gets an alarm.
+- Many waiting messages of a notification channel that does not work no longer delay the messages of other channels.
+- An import file with a damaged value gives a clear message instead of an error page. Nothing was imported in that case before either.
+- The login form can no longer be sent from another website.
+- Small grey text is easier to read, and links inside a sentence are underlined.
+
+The WordPress plugin and the hosting script stay as they are.
+
 ## 1.11.2 - 2026-12-29
 
 ### Fixed

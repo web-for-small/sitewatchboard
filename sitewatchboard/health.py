@@ -135,6 +135,32 @@ def domain_days(domain):
         return None
 
 
+def _direct(name, kind):
+    """The same question, sent to the servers of the blacklist itself. `name`: four numbers and the blacklist."""
+    try:
+        servers = [r.address for ns in dns.resolver.resolve(name.split(".", 4)[4], "NS", lifetime=10) for r in dns.resolver.resolve(ns.target, "A", lifetime=5)]
+        own = dns.resolver.Resolver(configure=False)
+        own.nameservers = servers[:3]
+        return [r.to_text() for r in own.resolve(name, kind, lifetime=10)]
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+        return []
+    except (dns.exception.DNSException, OSError, ValueError):
+        return None
+
+
+def _listed(zone, name):
+    """Is this address on the blacklist? None when the blacklist does not answer us.
+
+    Blacklists refuse big public DNS servers, and some do it by saying "not listed". Every blacklist has a test address
+    that is always listed, so that one shows if an answer can be believed."""
+    listed = lambda answers: any(a.startswith("127.0.0.") for a in answers or [])       # 127.255.255.x means "question refused"
+    for ask in (_lookup, _direct):
+        if listed(ask(f"2.0.0.127.{zone}", "A")):
+            answers = ask(f"{name}.{zone}", "A")
+            return None if answers is None else listed(answers)
+    return None
+
+
 def blacklist(host):
     try:
         ip = next(i[4][0] for i in socket.getaddrinfo(host, None, socket.AF_INET))
@@ -142,13 +168,11 @@ def blacklist(host):
         return {}
     if not net.is_public(ip):
         return {"ip": ip}
-    name, listed = ".".join(reversed(ip.split("."))), []
-    for zone in ("zen.spamhaus.org", "b.barracudacentral.org"):
-        answers = _lookup(f"{name}.{zone}", "A") or []
-        # 127.255.255.x means "question refused", not "listed"
-        if any(a.startswith("127.0.0.") for a in answers):
-            listed.append(zone)
-    return {"ip": ip, "listed": listed}
+    name = ".".join(reversed(ip.split(".")))
+    found = {zone: _listed(zone, name) for zone in ("zen.spamhaus.org", "b.barracudacentral.org")}
+    unknown = [zone for zone, answer in found.items() if answer is None]
+    out = {"ip": ip, "unknown": unknown} if unknown else {"ip": ip}
+    return out if len(unknown) == len(found) else {**out, "listed": [zone for zone, answer in found.items() if answer]}
 
 
 def page_speed(url, key, pause=20):

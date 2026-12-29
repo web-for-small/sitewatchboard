@@ -1,4 +1,4 @@
-:root{--bg:#0b0f14;--panel:#12171e;--panel2:#161c24;--line:#232a34;--line2:#2e3744;--txt:#e6edf3;--mut:#8b949e;--mut2:#6e7681;
+:root{--bg:#0b0f14;--panel:#12171e;--panel2:#161c24;--line:#232a34;--line2:#2e3744;--txt:#e6edf3;--mut:#8b949e;--mut2:#7d8590;
 --ok:#2ea043;--warn:#fbb315;--upd:#f97316;--bad:#dc3c3d;--na:#4b535d;--blue:#338ced;--blue2:#58a6ff}
 *{box-sizing:border-box}html{scroll-behavior:smooth}
 body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--txt);font-variant-numeric:tabular-nums}
@@ -204,3 +204,5 @@ table.inc td.long{white-space:normal;overflow-wrap:anywhere;min-width:180px}tabl
 @media (max-width:640px){.report{padding:20px 16px}.report .facts{grid-template-columns:1fr 1fr}.report td:first-child{white-space:normal}}
 @media print{@page{margin:16mm}body{background:#fff}body>header,.screen,.flash{display:none!important}main{padding:0;max-width:none}.report{padding:0;margin:0;border-radius:0}.report .facts div{border:1px solid #d5dde6}}
 @media (max-width:360px){.tile{padding:9px 8px}.tile .n{font-size:18px}.tile .k{font-size:11.5px;gap:5px}}
+/* a link inside a sentence needs more than a colour */
+p:not(.crumb) a:not(.btn),.field small a{text-decoration:underline}

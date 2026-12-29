@@ -232,3 +232,22 @@ def test_durations():
 def test_ssh_key(engine):
     key = engine.public_key()
     assert key.startswith("ssh-ed25519 ") and engine.public_key() == key
+
+
+def test_one_broken_part_does_not_stop_the_others(engine, db, site, browser, add, monkeypatch):
+    done = []
+    monkeypatch.setattr(engine, "_daily", lambda now: 1 / 0)
+    monkeypatch.setattr(engine, "_month_end", done.append)
+    db.set(watchdog_url=site.url + "ping")
+    engine.tick()
+    assert done and engine.healthy() and not engine.failing() and [r[1] for r in site.seen] == ["/ping"]        # once can be bad luck
+    engine.broken["daily check"] -= 121
+    engine.last_watchdog = 0
+    engine.tick()
+    assert engine.failing() == ["daily check"] and not engine.healthy()
+    assert site.seen[-1][1] == "/ping/fail" and site.seen[-1][3] == b"Not working: daily check"
+    add()
+    assert "Not working: daily check" in browser.text("/") and "not working: daily check" in browser.text("/this-monitor")
+    monkeypatch.setattr(engine, "_daily", lambda now: None)
+    engine.tick()
+    assert engine.healthy()

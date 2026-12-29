@@ -137,7 +137,9 @@ def explain(error):
 def deliver(db, now=None, user=None):
     """Send everything that is due (for this person). Returns the number of messages sent."""
     now, sent, broken = now or time.time(), 0, set()
-    rows = db.all("SELECT o.*, c.type, c.config, u.role FROM outbox o JOIN channels c ON c.id = o.channel_id JOIN users u ON u.id = c.user_id WHERE o.next_try <= ? AND u.id = coalesce(?, u.id) ORDER BY o.id LIMIT 50", (now, user))
+    # at most 20 for each channel, so a long queue of a broken one leaves room for the others
+    rows = db.all("""SELECT * FROM (SELECT o.*, c.type, c.config, u.role, row_number() OVER (PARTITION BY o.channel_id ORDER BY o.id) AS place FROM outbox o JOIN channels c ON c.id = o.channel_id
+                     JOIN users u ON u.id = c.user_id WHERE o.next_try <= ? AND u.id = coalesce(?, u.id)) WHERE place <= 20 ORDER BY id""", (now, user))
     for row in rows:
         if row["channel_id"] in broken:
             continue

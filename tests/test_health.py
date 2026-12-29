@@ -41,12 +41,26 @@ def test_mail_records(monkeypatch):
     assert "error" in health.mail_records("example.com")
 
 
-def test_blacklist_ignores_refused_questions(monkeypatch):
+def test_blacklist_only_believes_a_list_that_knows_its_test_address(monkeypatch):
+    zen, other = "zen.spamhaus.org", "b.barracudacentral.org"
     monkeypatch.setattr(health.socket, "getaddrinfo", lambda *a: [(0, 0, 0, "", ("1.2.3.4", 0))])
-    monkeypatch.setattr(health, "_lookup", lambda n, k: ["127.255.255.254"] if "spamhaus" in n else [])
+    lists = {f"2.0.0.127.{zen}": ["127.0.0.2"], f"2.0.0.127.{other}": ["127.0.0.2"]}
+    good, silent = lambda n, k: lists.get(n, []), lambda n, k: None
+    monkeypatch.setattr(health, "_lookup", good)
+    monkeypatch.setattr(health, "_direct", silent)
     assert health.blacklist("example.com") == {"ip": "1.2.3.4", "listed": []}
-    monkeypatch.setattr(health, "_lookup", lambda n, k: ["127.0.0.2"] if n == "4.3.2.1.zen.spamhaus.org" else [])
-    assert health.blacklist("example.com")["listed"] == ["zen.spamhaus.org"]
+    lists[f"4.3.2.1.{zen}"] = ["127.0.0.2"]
+    assert health.blacklist("example.com") == {"ip": "1.2.3.4", "listed": [zen]}
+    # refused in two ways: with a special answer, and by saying that nothing is listed
+    for refusal in (["127.255.255.254"], []):
+        monkeypatch.setattr(health, "_lookup", lambda n, k: refusal if "spamhaus" in n else good(n, k))
+        monkeypatch.setattr(health, "_direct", silent)
+        assert health.blacklist("example.com") == {"ip": "1.2.3.4", "unknown": [zen], "listed": []}
+        monkeypatch.setattr(health, "_direct", good)
+        assert health.blacklist("example.com") == {"ip": "1.2.3.4", "listed": [zen]}
+    monkeypatch.setattr(health, "_lookup", silent)
+    monkeypatch.setattr(health, "_direct", silent)
+    assert health.blacklist("example.com") == {"ip": "1.2.3.4", "unknown": [zen, other]}
 
 
 def test_homepage(site):

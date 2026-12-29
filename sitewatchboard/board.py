@@ -2,7 +2,6 @@
 import datetime as dt
 import html
 import json
-import os
 import re
 import shutil
 import time
@@ -146,7 +145,6 @@ class Board:
         rest = None if paused or m["status"] == "down" else maintenance.current(self.db, m, self.now)
         days, (points, band, failed, labels) = self.uptime(m["id"]), self.last24(m["id"])
         pct, values = self.percent(days), [p[1] for p in points]
-        known = [v for v in values if v is not None]
         live = {"up": ("ok", "UP"), "down": ("bad", "DOWN"), "pending": ("warn", "CHECKING"), "new": ("na", "NEW")}[m["status"]] if m["state"] == "active" else ("na", "PAUSED")
         live = ("na", "MAINTENANCE") if rest else live
         worst = self.worst(alerts)
@@ -269,7 +267,8 @@ class Board:
         rows = [("SSL expires in", unit(rec.get("tls_days"), "days")), ("Domain", rec.get("domain") or "shared host, not checked"), ("Domain expires in", unit(rec.get("domain_days"), "days"))]
         if mail and not mail.get("error"):
             rows += [("Mail server (MX)", yes(mail["mx"]))] + [("SPF", yes(mail["spf"]))] * ("spf" in mail) + [("DMARC", mail.get("dmarc") or "no")] * ("dmarc" in mail)
-        rows += [("Server address", black.get("ip") or "-"), ("On a spam blacklist", ", ".join(black.get("listed") or []) or "no")]
+        rows += [("Server address", black.get("ip") or "-"), ("On a spam blacklist", ", ".join(black.get("listed") or []) or ("no" if "listed" in black else "not known"))]
+        rows += [("Blacklist did not answer", ", ".join(black["unknown"]))] if black.get("unknown") else []
         out.append(("Domain and mail", rows))
         rows, found, test = [], rec.get("links"), rec.get("mail_test")
         if found:
@@ -333,8 +332,9 @@ class Board:
 
     def self_card(self):
         disk, pct = disk_state(self.engine.data_dir)
-        state = "bad" if self.engine.offline else disk
-        return {"state": state, "word": "No internet connection" if self.engine.offline else "Disk almost full" if disk != "ok" else "OK",
+        failing = self.engine.failing()
+        state = "bad" if self.engine.offline or failing else disk
+        return {"state": state, "word": "No internet connection" if self.engine.offline else f"Not working: {', '.join(failing)}" if failing else "Disk almost full" if disk != "ok" else "OK",
                 "rows": [*self.engine.usage.rows(), ("Disk used", f"{pct:.0f}%"), ("Database", f"{self.db.size() / 1e6:.1f} MB"), ("Outside watchdog", "on" if self.db.get("watchdog_url") else "not set")]}
 
     def self_charts(self):
@@ -381,7 +381,7 @@ class Board:
         sent = one("SELECT count(*) AS n, total(last_error != '') AS bad, max(last_ok) AS last FROM channels WHERE enabled=1")
         waiting = one("SELECT count(*) FROM outbox")[0]
         watchdog = "not set" if not self.db.get("watchdog_url") else "not called yet" if not engine.watchdog else f"{'did not answer' if engine.watchdog[1] else 'answered'} {self.ago(engine.watchdog[0])}"
-        safety = [("Internet connection", "down" if engine.offline else "OK"), ("Outside watchdog", watchdog), ("Notifications", f"{sent['n']} on" + (f", {sent['bad']:.0f} not working" if sent["bad"] else "") if sent["n"] else "nobody gets any"),
+        safety = [("Internet connection", "down" if engine.offline else "OK"), ("Regular work", f"not working: {', '.join(engine.failing())}" if engine.failing() else "OK"), ("Outside watchdog", watchdog), ("Notifications", f"{sent['n']} on" + (f", {sent['bad']:.0f} not working" if sent["bad"] else "") if sent["n"] else "nobody gets any"),
                   ("Last message sent", self.ago(sent["last"])), ("Messages waiting", waiting or "none")]
         if self.db.get("mailbox"):
             safety.append(("Test mailbox", self.db.get("mailbox_error") or "OK"))

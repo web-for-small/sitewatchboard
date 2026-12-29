@@ -40,6 +40,7 @@ $start = time() - 60;        // one fixed time: the second may change during the
 for ($i = 0; $i < 30; $i++) { $r = $sign($start + $i); same($call('authorize', $r), true, "request $i"); same($call('authorize', $r), true, "request $i, asked again"); }
 same($call('authorize', $sign($start))->status, 404, 'a signature works once');
 $transients = [];
+if (time() % 60 > 50) sleep(61 - time() % 60);        // wrong tries are counted per minute
 for ($i = 1; $i <= 20; $i++) { $r = new WP_REST_Request(); same($call('authorize', $r)->status, 404, "wrong try $i"); $call('authorize', $r); }
 same($call('authorize', new WP_REST_Request())->status, 429, 'locked after 20 wrong tries');
 
