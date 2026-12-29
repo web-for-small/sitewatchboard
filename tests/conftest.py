@@ -79,7 +79,7 @@ class Now:
 def engine(db, tmp_path, monkeypatch):
     monkeypatch.setattr(net, "online", lambda targets=None: True)
     e = Engine(db, str(tmp_path))
-    e.checks = e.slow = Now()
+    e.checks = e.again = e.slow = Now()
     return e
 
 

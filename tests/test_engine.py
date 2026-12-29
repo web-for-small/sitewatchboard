@@ -1,9 +1,10 @@
 import datetime as dt
 import json
+import threading
 import time
 
 from sitewatchboard import health, net
-from sitewatchboard.engine import check_port, check_site, duration
+from sitewatchboard.engine import Engine, Room, check_port, check_site, duration
 
 OK, BAD = (True, 100, "HTTP 200"), (False, None, "HTTP 500")
 
@@ -251,3 +252,59 @@ def test_one_broken_part_does_not_stop_the_others(engine, db, site, browser, add
     monkeypatch.setattr(engine, "_daily", lambda now: None)
     engine.tick()
     assert engine.healthy()
+
+
+def test_a_hanging_check_does_not_count_against_the_limit():
+    room, inside, most, end = Room(2, slow=0.2), [], [], threading.Event()
+
+    def quick():
+        with room:
+            inside.append(1)
+            most.append(len(inside))
+            time.sleep(0.02)
+            inside.pop()
+
+    def hang():
+        with room:
+            end.wait(10)
+    stuck = [threading.Thread(target=hang) for _ in range(5)]
+    started = time.monotonic()
+    for t in stuck:
+        t.start()
+    time.sleep(0.05)
+    work = [threading.Thread(target=quick) for _ in range(20)]
+    for t in work:
+        t.start()
+    for t in work:
+        t.join(8)
+    took = time.monotonic() - started
+    assert len(most) == 20 and max(most) <= 2 and 0.2 < took < 5        # all done while the five still hang
+    end.set()
+    for t in stuck:
+        t.join(5)
+    assert not room.began
+
+
+def test_what_does_not_work_waits_in_its_own_queue(db, add, tmp_path):
+    engine, seen = Engine(db, str(tmp_path)), []
+    engine._submit = lambda pool, busy, key, *_: seen.append((key, "again" if pool is engine.again else "checks"))
+    good, bad, page = add(), add(url="https://bad.example"), add(url="https://page.example")
+    db.run("UPDATE monitors SET status='up'")
+    db.run("UPDATE monitors SET status='down' WHERE id=?", (bad["id"],))
+    db.run("UPDATE monitors SET pages='[{\"url\": \"https://page.example/a\", \"text\": \"\"}]' WHERE id=?", (page["id"],))
+    engine._checks(time.time())
+    assert sorted(seen) == [(("pages", page["id"]), "again"), (("up", good["id"]), "checks"), (("up", bad["id"]), "again"), (("up", page["id"]), "checks")]
+    engine.stop()
+
+
+def test_only_one_thread_asks_if_we_are_online(db, tmp_path, monkeypatch):
+    engine, asked = Engine(db, str(tmp_path)), []
+    monkeypatch.setattr(net, "online", lambda targets=None: asked.append(1) or time.sleep(0.1) or True)
+    engine._online = (0.0, True)
+    threads = [threading.Thread(target=engine.online) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    assert len(asked) == 1
+    engine.stop()

@@ -60,11 +60,37 @@ def check_port(host, port, timeout=10):
     return True, (time.monotonic() - started) * 1000, "Port is open"
 
 
+class Room:
+    """Lets only a few checks work at the same moment, so they do not slow each other down and measure wrong times.
+    One that takes longer than a second is only waiting for an answer: it does not count any more."""
+
+    def __init__(self, size, slow=1.0):
+        self.size, self.slow, self.began, self.change = size, slow, {}, threading.Condition()
+
+    def __enter__(self):
+        with self.change:
+            while True:
+                now = time.monotonic()
+                fresh = [self.slow - (now - t) for t in self.began.values() if now - t < self.slow]
+                if len(fresh) < self.size:
+                    break
+                self.change.wait(min(fresh))
+            self.began[threading.get_ident()] = now
+
+    def __exit__(self, *_):
+        with self.change:
+            del self.began[threading.get_ident()]
+            self.change.notify()
+
+
 class Engine:
     def __init__(self, db, data_dir):
         self.db, self.data_dir = db, data_dir
         self.ssh = health.SSH(os.path.join(data_dir, "ssh"))
-        self.checks = ThreadPoolExecutor(10, "check")
+        # A website that hangs keeps its thread for 20 seconds. So there are many threads (made when needed), and what does
+        # not work already waits in a queue of its own: a hosting server with 100 dead websites must not hold up the others.
+        self.checks, self.again = ThreadPoolExecutor(64, "check"), ThreadPoolExecutor(64, "again")
+        self.rooms = {self.checks: Room(10), self.again: Room(10)}
         self.slow = ThreadPoolExecutor(3, "daily")
         self.walker = ThreadPoolExecutor(1, "links")        # one website at a time
         # limited users have their own pool, so their addresses cannot hold up the administrators
@@ -76,7 +102,7 @@ class Engine:
         self.last_tick = 0.0
         self.broken = {}                # {part of the regular work: failing since}
         self.last_watchdog = self.last_cleanup = self.last_mailbox = 0.0
-        self._online = (0.0, True)
+        self._online, self._asking = (0.0, True), threading.Lock()
         self.usage = Usage()
         self.started = self.last_usage = time.time()
         self.watchdog = None            # (when, error) of the last call to the outside watchdog
@@ -92,6 +118,7 @@ class Engine:
     def stop(self):
         self.stopping.set()
         self.checks.shutdown(wait=False, cancel_futures=True)
+        self.again.shutdown(wait=False, cancel_futures=True)
         self.slow.shutdown(wait=False, cancel_futures=True)
         self.walker.shutdown(wait=False, cancel_futures=True)
         for pool in self.senders.values():
@@ -112,7 +139,8 @@ class Engine:
 
         def job():
             try:
-                work(*args)
+                with self.rooms.get(pool) or contextlib.nullcontext():
+                    work(*args)
             except Exception:
                 traceback.print_exc()
                 self.hold[key] = time.time() + 600
@@ -146,12 +174,13 @@ class Engine:
 
     def _checks(self, now):
         for m in self.db.all("SELECT * FROM monitors WHERE state='active' AND kind IN ('site', 'port')"):
-            wait = min(RETRY_S, m["interval_s"]) if m["status"] in ("pending", "down") else m["interval_s"]
+            failing = m["status"] in ("pending", "down")
+            wait = min(RETRY_S, m["interval_s"]) if failing else m["interval_s"]
             if now >= (m["last_check"] or 0) + wait and now >= self.hold.get(("up", m["id"]), 0):
-                self._submit(self.checks, self.running, ("up", m["id"]), self.run_check, m["id"])
+                self._submit(self.again if failing else self.checks, self.running, ("up", m["id"]), self.run_check, m["id"])
             if m["pages"] != "[]" and m["status"] == "up" and now >= self.next_pages.get(m["id"], 0):
                 self.next_pages[m["id"]] = now + PAGES_S
-                self._submit(self.checks, self.running, ("pages", m["id"]), self.run_pages, m["id"])
+                self._submit(self.again, self.running, ("pages", m["id"]), self.run_pages, m["id"])
 
     def _usage(self, now):
         self.usage.sample()
@@ -179,10 +208,11 @@ class Engine:
         return time.time() - self.last_tick < 60 and not self.failing()
 
     def online(self):
-        when, answer = self._online
-        if time.time() - when > 15:
-            answer = net.online()
-            self._online = (time.time(), answer)
+        with self._asking:              # one thread asks, the others wait for its answer
+            when, answer = self._online
+            if time.time() - when > 15:
+                answer = net.online()
+                self._online = (time.time(), answer)
         self.offline = not answer
         return answer
 

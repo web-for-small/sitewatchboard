@@ -4,6 +4,13 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.11.5 - 2026-12-29
+
+### Fixed
+- Many websites that hang at the same time, for example on one broken hosting server, no longer hold up the checks of the others. What does not work already has a queue of its own, and a check that only waits for an answer no longer blocks the next one. The alerts about such an outage come earlier too.
+
+The WordPress plugin and the hosting script stay as they are.
+
 ## 1.11.4 - 2026-12-29
 
 ### Fixed
