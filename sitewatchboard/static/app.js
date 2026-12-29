@@ -34,6 +34,7 @@
       f.addEventListener("submit", function (e) {
         if (f.dataset.sent) { e.preventDefault(); return; }
         if ((f.getAttribute("action") || "").indexOf("/export") < 0) { f.dataset.sent = "1"; }
+        if (/\/acknowledge$/.test(f.getAttribute("action") || "") && every()) { e.preventDefault(); acknowledge(f); }
       });
     });
   }
@@ -67,14 +68,22 @@
     }, true);
   }
   // keep the page fresh: only the content is replaced, so open rows stay open and nothing jumps
-  var last = Date.now(), loading = false;
+  var last = Date.now(), loading = false, turn = 0;
   function every() { return 1000 * Number(document.body.dataset.refresh || 0); }
-  function name(d, i) { return d.id || d.dataset.fold || (d.closest("[id]") ? d.closest("[id]").id : "") + "/" + d.className + "/" + i; }
+  // calls back with every part that can be opened and a name that stays the same when other parts come and go
+  function parts(root, each) {
+    var count = {};
+    root.querySelectorAll("details").forEach(function (d) {
+      var k = d.id || d.dataset.fold || (d.closest("[id]") ? d.closest("[id]").id : "") + "/" + d.className;
+      count[k] = (count[k] || 0) + 1;
+      each(d, k + "/" + count[k]);
+    });
+  }
   function swap(text) {
     var fresh = new DOMParser().parseFromString(text, "text/html"), open = {}, now = document.querySelector("main"), next = fresh.querySelector("main");
     if (!next || !fresh.body.dataset.refresh) { location.reload(); return; }          // logged out, or something else
-    now.querySelectorAll("details").forEach(function (d, i) { open[name(d, i)] = d.open; });
-    next.querySelectorAll("details").forEach(function (d, i) { var k = name(d, i); if (k in open) { d.open = open[k]; } });
+    parts(now, function (d, k) { open[k] = d.open; });
+    parts(next, function (d, k) { if (k in open) { d.open = open[k]; } });
     var row = now.querySelector("details.row[open]"), before = row && row.getBoundingClientRect().top;
     now.replaceWith(next);
     var state = document.querySelector("header .state"), newer = fresh.querySelector("header .state");
@@ -89,10 +98,15 @@
     var typing = document.activeElement && document.activeElement.matches("main input, main select, main textarea");
     if (loading || document.hidden || typing || document.querySelector("form[data-sent]") || String(window.getSelection())) { return; }
     loading = true;
+    var mine = turn;
     fetch(location.pathname + location.search, { cache: "no-store" }).then(function (r) {
       if (!r.ok) { throw new Error(r.status); }
       return r.redirected ? "" : r.text();
-    }).then(function (text) { last = Date.now(); swap(text); }).catch(function () {
+    }).then(function (text) {
+      if (mine !== turn) { return; }          // somebody acknowledged a message meanwhile: this answer is older
+      last = Date.now();
+      swap(text);
+    }).catch(function () {
       // old numbers must not look like new ones
       if (!document.querySelector(".stale")) {
         var p = document.createElement("p");
@@ -101,6 +115,18 @@
         document.querySelector("main").prepend(p);
       }
     }).finally(function () { loading = false; });
+  }
+  // acknowledge or undo without loading the page again; when that fails, the form is sent the normal way
+  function acknowledge(form) {
+    var mine = ++turn;
+    fetch(form.getAttribute("action"), { method: "POST", body: new URLSearchParams(new FormData(form)), cache: "no-store" }).then(function (r) {
+      if (!r.ok) { throw new Error(r.status); }
+      return r.text();
+    }).then(function (text) {
+      if (mine !== turn) { return; }          // another click came after this one: its answer knows both
+      last = Date.now();
+      swap(text);
+    }).catch(function () { if (form.isConnected) { form.submit(); } else { location.reload(); } });
   }
   if (every()) {
     setInterval(function () { if (Date.now() - last >= every()) { refresh(); } }, 2000);
