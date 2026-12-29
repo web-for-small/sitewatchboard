@@ -369,7 +369,7 @@ def test_maintenance_page(browser, db, add, engine):
     m = add(name="My-shop")
     db.run("UPDATE monitors SET status='up', last_check=?, last_ok=NULL", (time.time(),))
     job = add("push", name="Backup")
-    for page in (browser.text("/"), browser.text(f"/monitors/{m['id']}")):
+    for page in (browser.text(f"/monitors/{m['id']}/detail"), browser.text(f"/monitors/{m['id']}")):
         assert page.count(f'<a class="btn" href="/maintenance?monitor={m["id"]}">Maintenance</a>') == 1 == page.count(f'<a class="btn" href="/monitors/{m["id"]}/report">Report</a>')
     page = browser.text(f"/monitors/{job['id']}")
     assert f"/maintenance?monitor={job['id']}" in page and ">Report</a>" not in page

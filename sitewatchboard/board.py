@@ -90,6 +90,12 @@ class Board:
         labels = [(0, self.local(start, "%H:%M")), (24, self.local(start + 24 * step, "%H:%M")), (47, "now")]
         return points, band, failed, labels
 
+    def by_hour(self, monitor_id):
+        """Average response time of every hour since yesterday, for the small line in a row. Much less to read than every single check."""
+        first = (int(self.now) // 3600 - 23) * 3600
+        rows = {r["hour"]: r["mean"] for r in self.db.all("SELECT hour, ms_sum / timed AS mean FROM hourly WHERE monitor_id=? AND hour>=? AND timed > 0", (monitor_id, first))}
+        return [rows.get(first + i * 3600) for i in range(24)]
+
     def daily(self, m, limit=30):
         off = skipped(self.db, m)
         return [(r["day"], strip(json.loads(r["data"]), off)) for r in self.db.all("SELECT day, data FROM daily WHERE monitor_id=? ORDER BY day DESC LIMIT ?", (m["id"], limit))]
@@ -138,20 +144,20 @@ class Board:
 
     # ---------- one website ----------
     def site(self, m, detail=True):
-        history = self.daily(m)
+        """Without `detail`: only what a closed row of the dashboard shows."""
+        history = self.daily(m, 30 if detail else 1)
         rec = history[0][1] if history else None
         alerts, paused = self.open_alerts(f"m{m['id']}", m), m["state"] != "active"
         alerts = ([] if paused else self.pages_down(m)) + alerts
         rest = None if paused or m["status"] == "down" else maintenance.current(self.db, m, self.now)
-        days, (points, band, failed, labels) = self.uptime(m["id"]), self.last24(m["id"])
-        pct, values = self.percent(days), [p[1] for p in points]
+        days = self.uptime(m["id"])
+        pct = self.percent(days)
         live = {"up": ("ok", "UP"), "down": ("bad", "DOWN"), "pending": ("warn", "CHECKING"), "new": ("na", "NEW")}[m["status"]] if m["state"] == "active" else ("na", "PAUSED")
         live = ("na", "MAINTENANCE") if rest else live
         worst = self.worst(alerts)
         state = "na" if paused or (rest and worst == "ok") else "bad" if "bad" in (worst, live[0]) else "warn" if "warn" in (worst, live[0]) else "ok" if m["status"] == "up" else "na"
         view = {"m": m, "id": m["id"], "name": m["name"], "url": m["url"], "state": state, "live": live, "rec": rec, "days": days, "uptime": pct, "paused": paused, "rest": rest and self.local(rest), "resting": bool(rest) and not m["last_ok"],
-                "strip": self.strip(days), "spark": self.spark(values), "current": m["last_ms"] if m["last_ok"] else None, "busy": self.engine.busy(m["id"]), "history": [(day, r, rules.php_errors(r, None)) for day, r in history[:14]],
-                "cells": self.cells(m, rec, alerts, paused), "alarms": [a for a in alerts if a["css"] != "info"], "infos": [a for a in alerts if a["css"] == "info"], "serious": m["status"] == "down" or any(a["css"] != "info" and not a["seen"] for a in alerts), "points": points,
+                "strip": self.strip(days), "spark": self.spark(self.by_hour(m["id"])), "current": m["last_ms"] if m["last_ok"] else None, "busy": self.engine.busy(m["id"]), "cells": self.cells(m, rec, alerts, paused), "alarms": [a for a in alerts if a["css"] != "info"], "infos": [a for a in alerts if a["css"] == "info"], "serious": m["status"] == "down" or any(a["css"] != "info" and not a["seen"] for a in alerts),
                 "updates": sum(len(get(rec, "wp", k) or []) for k in ("plugins_to_update", "themes_to_update")) + (get(rec, "wp", "core_updates") or 0) if rec else 0,
                 "speed": get(rec, "psi", "mobile", "score"), "speed_desktop": get(rec, "psi", "desktop", "score"), "attention": [], "secret_missing": m["source"] == "plugin" and not m["secret"]}
         if not paused:
@@ -159,7 +165,8 @@ class Board:
                 view["attention"].append({"target": f"m{m['id']}", "code": "down", "seen": self.seen(acks.active(m, self.now).get("down")), **self.down(m)})
             view["attention"] += alerts
         if detail:
-            view["boxes"], view["charts"] = self.boxes(rec, self.pages(m)), self.charts(m, days, points, band, failed, labels, history)
+            view["boxes"], view["charts"] = self.boxes(rec, self.pages(m)), self.charts(m, days, *self.last24(m["id"]), history)
+            view["history"] = [(day, r, rules.php_errors(r, None)) for day, r in history[:14]]
         return view
 
     def cells(self, m, rec, alerts, paused):
@@ -404,7 +411,7 @@ class Board:
 
     def page(self):
         monitors = self.db.all(f"SELECT * FROM monitors m WHERE state != 'archived'{self.scope} ORDER BY name NOT LIKE '★%', name COLLATE NOCASE")
-        sites = [self.site(m) for m in monitors if m["kind"] == "site"]
+        sites = [self.site(m, detail=False) for m in monitors if m["kind"] == "site"]
         cards = [self.card(m) for m in monitors if m["kind"] != "site"]
         admin = not self.user or self.user.admin
         accounts = [self.account(c) for c in self.db.all("SELECT * FROM connections ORDER BY name")] if admin else []

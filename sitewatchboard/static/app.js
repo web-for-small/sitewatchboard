@@ -56,6 +56,24 @@
     if (row.tagName === "DETAILS") { row.open = true; }
     row.scrollIntoView();
   }
+  // what is inside a website row comes from the server when the row is opened
+  function load(row) {
+    var box = row.querySelector(".inside");
+    if (!box || box.dataset.busy) { return; }
+    box.dataset.busy = "1";
+    fetch(box.dataset.load, { cache: "no-store" }).then(function (r) {
+      if (r.redirected) { location.reload(); }          // logged out
+      if (!r.ok || r.redirected) { throw new Error(r.status); }
+      return r.text();
+    }).then(function (text) {
+      if (!box.isConnected || box.querySelector("form[data-sent]")) { return; }
+      box.replaceChildren.apply(box, Array.from(new DOMParser().parseFromString(text, "text/html").body.childNodes));
+      box.dataset.full = "1";
+      prepare(box);
+    }).catch(function () { /* the link to the full page stays, or the last details */ }).finally(function () { delete box.dataset.busy; });
+  }
+  // "toggle" does not bubble, so listen on the way down
+  document.addEventListener("toggle", function (e) { if (e.target.matches("details.row[open]") && !e.target.querySelector(".inside[data-full]")) { load(e.target); } }, true);
   prepare(document);
   window.addEventListener("hashchange", openTarget);
   openTarget();
@@ -68,7 +86,7 @@
     }, true);
   }
   // keep the page fresh: only the content is replaced, so open rows stay open and nothing jumps
-  var last = Date.now(), loading = false, turn = 0;
+  var last = Date.now(), loading = false, turn = 0, queue = Promise.resolve();
   function every() { return 1000 * Number(document.body.dataset.refresh || 0); }
   // calls back with every part that can be opened and a name that stays the same when other parts come and go
   function parts(root, each) {
@@ -91,6 +109,12 @@
     document.title = fresh.title;
     document.body.dataset.refresh = fresh.body.dataset.refresh;
     prepare(next);
+    // an open row keeps its details until the new ones are here
+    next.querySelectorAll("details.row[open] .inside").forEach(function (box) {
+      var old = now.querySelector("#" + box.closest(".row").id + " .inside[data-full]");
+      if (old) { box.replaceChildren.apply(box, Array.from(old.childNodes)); box.dataset.full = "1"; }
+      load(box.closest(".row"));
+    });
     row = row && document.getElementById(row.id);
     if (row) { window.scrollBy({ top: row.getBoundingClientRect().top - before, behavior: "instant" }); }      // what somebody reads stays where it is
   }
@@ -118,8 +142,9 @@
   }
   // acknowledge or undo without loading the page again; when that fails, the form is sent the normal way
   function acknowledge(form) {
-    var mine = ++turn;
-    fetch(form.getAttribute("action"), { method: "POST", body: new URLSearchParams(new FormData(form)), cache: "no-store" }).then(function (r) {
+    var mine = ++turn, body = new URLSearchParams(new FormData(form));
+    // one after the other, so the last answer knows all clicks
+    queue = queue.then(function () { return fetch(form.getAttribute("action"), { method: "POST", body: body, cache: "no-store" }); }).then(function (r) {
       if (!r.ok) { throw new Error(r.status); }
       return r.text();
     }).then(function (text) {

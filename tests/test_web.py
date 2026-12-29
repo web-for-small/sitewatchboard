@@ -432,11 +432,37 @@ def test_full_dashboard(browser, db, add, engine, channel):
     for day in (db.day(), "2026-01-01"):
         db.run("INSERT INTO daily VALUES (?, ?, ?)", (m["id"], day, json.dumps(record)))
     engine.refresh_alerts()
-    for path in ("/", f"/monitors/{m['id']}"):
+    for path in (f"/monitors/{m['id']}/detail", f"/monitors/{m['id']}"):
         page = browser.text(path)
         assert "&lt;b&gt;bad&lt;/b&gt;" in page and "<b>bad" not in page and "Domain name expires in 20 days" in page and "60 login" in page
+    assert "Domain name expires in 20 days" in browser.text("/")
     db.run("UPDATE daily SET data=?", (json.dumps({"http": {"error": "Connection refused"}, "domain": None, "tls_days": None, "domain_days": None, "mail": {}, "blacklist": {}, "uptime_24h": None, "resp_24h": None}),))
     assert "Connection refused" in browser.text(f"/monitors/{m['id']}")
+
+
+def test_dashboard_loads_details_only_when_a_row_is_opened(browser, db, add):
+    m, job, now = add(name="My-shop"), add("push"), time.time()
+    for hours, ms in ((0, 150), (3, 300), (30, 900)):
+        db.run("INSERT INTO hourly VALUES (?, ?, 2, 0, 2, ?, 1, 1)", (m["id"], (int(now) // 3600 - hours) * 3600, 2 * ms))
+    page, inside = browser.text("/"), browser.text(f"/monitors/{m['id']}/detail")
+    assert f'data-load="/monitors/{m["id"]}/detail"' in page and "Response time, last 24 hours" not in page and "Check now" not in page
+    assert "Response time, last 24 hours" in inside and ("Check now" in inside or "Checking…" in inside) and "<html" not in inside and "<main" not in inside
+    assert len(re.search(r'class="sp".*?points="([^"]+)"', page, re.S).group(1).split()) == 2           # one point per hour, nothing older than a day
+    assert browser.get(f"/monitors/{job['id']}/detail").status_code == 404 and browser.get("/monitors/99/detail").status_code == 404
+    db.run("UPDATE monitors SET state='archived' WHERE id=?", (m["id"],))
+    assert browser.get(f"/monitors/{m['id']}/detail").status_code == 404
+    assert browser.client.application.test_client().get(f"/monitors/{m['id']}/detail").location == "/login"
+
+
+def test_dashboard_stays_small(browser, db, add):
+    """Every website adds its row and nothing else, however much is stored about it."""
+    size = lambda: len(browser.text("/"))
+    empty = size()
+    for i in range(10):
+        m = add(url=f"https://s{i}.example", name=f"Shop {i}")
+        for n in range(30):
+            db.run("INSERT INTO daily VALUES (?, ?, ?)", (m["id"], db.day(time.time() - n * 86400), json.dumps({"http": {"status": 200}, "psi": {"mobile": {"score": 80}}, "php_error_groups": [{"msg": "x" * 500, "n": 1}]})))
+    assert (size() - empty) / 10 < 9000
 
 
 def test_both_pagespeed_scores_are_shown(browser, db, add):
@@ -446,7 +472,8 @@ def test_both_pagespeed_scores_are_shown(browser, db, add):
             db.run("INSERT INTO daily VALUES (?, ?, ?)", (m["id"], day, json.dumps({"http": {"status": 200}, "psi": {"mobile": mobile, "desktop": desktop}})))
     page = browser.text("/")
     assert "90 / 98" in page and "mobile / desktop, lowest 80 / 96" in page and "desktop 99" in page and "desktop -" in page
-    assert page.count("PageSpeed mobile, 30 days") == 3 and page.count("PageSpeed desktop, 30 days") == 2
+    pages = "".join(browser.text(f"/monitors/{i}/detail") for i in (1, 2, 3))
+    assert pages.count("PageSpeed mobile, 30 days") == 3 and pages.count("PageSpeed desktop, 30 days") == 2 and "PageSpeed mobile, 30 days" not in page
     db.run("DELETE FROM daily")
     assert "not measured" in browser.text("/")
 

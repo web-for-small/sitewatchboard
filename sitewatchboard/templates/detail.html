@@ -1,0 +1,3 @@
+{% import "macros.html" as ui with context %}
+<div class="rowbar">{{ ui.buttons(s.m, s.busy) }}<span class="links"><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">Open website ↗</a> · <a href="{{ url_for('monitor', monitor_id=s.id) }}">Full page</a></span></div>
+{{ ui.site_detail(s) }}

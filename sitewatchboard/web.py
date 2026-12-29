@@ -258,6 +258,14 @@ def create_app(db, engine, setup_code=None):
         return render_template("monitor.html", s=view, m=m, charts=chart, recent=recent, outages=board.outages(400, m["id"], 50), **more,
                                report=(db.get("public_url") or request.host_url.rstrip("/")) + f"/api/push/{m['token']}" if m["kind"] == "push" and g.user.admin else None)
 
+    @app.get("/monitors/<int:monitor_id>/detail")
+    def monitor_detail(monitor_id):
+        """The inside of a row on the dashboard, loaded when somebody opens it."""
+        m = find(monitor_id, "active", "paused")
+        if m["kind"] != "site":
+            abort(404)
+        return render_template("detail.html", s=Board(db, engine, g.user).site(m))
+
     @app.get("/this-monitor")
     def this_monitor():
         return render_template("this_monitor.html", s=Board(db, engine).self_page())

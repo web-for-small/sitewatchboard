@@ -4,6 +4,15 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.11.4 - 2026-12-29
+
+### Fixed
+- The dashboard loads much faster, above all with many websites. The details of a website are loaded when you open its row, no longer all of them every minute. Without JavaScript the row has a link to the full page.
+- The small line under *Response* has one point per hour.
+- Several quick clicks on *Acknowledge* always show the right list. Before, one of the messages could stay in the list for up to a minute, although it was acknowledged.
+
+The WordPress plugin and the hosting script stay as they are.
+
 ## 1.11.3 - 2026-12-29
 
 ### Fixed

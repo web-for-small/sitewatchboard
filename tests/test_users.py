@@ -45,7 +45,7 @@ def world(db, add):
 def test_owner_sees_only_their_own_sites(app, browser, person, world, db):
     db.run("UPDATE monitors SET status='up' WHERE id=?", (world["mine"],))
     b = person(monitor=[world["mine"], world["job"]])
-    page = b.text("/")
+    page = b.text("/") + b.text(f"/monitors/{world['mine']}/detail")
     assert "Mine-site" in page and "Mine-job" in page and "Outage-Mine-site" in page
     for hidden in ("Other-", "Other websites", "Secret-host", "Host-alarm", "This monitor", "Nobody gets alerts", "Add website", "Add backup", "/settings", "/users", "Check now", ">Edit<", ">Pause<", ">Archive<"):
         assert hidden not in page, hidden
@@ -54,7 +54,7 @@ def test_owner_sees_only_their_own_sites(app, browser, person, world, db):
     token = db.one("SELECT token FROM monitors WHERE id=?", (world["job"],))[0]
     assert token in browser.text(f"/monitors/{world['job']}") and token not in b.text(f"/monitors/{world['job']}")
     for hidden in (world["other"], world["secret_job"], 999):
-        assert b.get(f"/monitors/{hidden}").status_code == 404
+        assert b.get(f"/monitors/{hidden}").status_code == 404 and b.get(f"/monitors/{hidden}/detail").status_code == 404
     db.run("UPDATE monitors SET state='archived' WHERE id=?", (world["mine"],))
     assert b.get(f"/monitors/{world['mine']}").status_code == 404 and "Mine-site" not in b.text("/")
 
@@ -89,7 +89,7 @@ def test_actions_need_their_permission(app, person, world, db):
     assert act(helper, "pause") == 302 and state() == "paused" and act(helper, "resume") == 302 and state() == "active"
     assert act(helper, "archive") == 404 and act(helper, "pause", "other") == 404 and state() == "active"
     assert helper.get(f"/monitors/{world['mine']}/edit").status_code == 404
-    page = helper.text("/")
+    page = helper.text(f"/monitors/{world['mine']}/detail")
     assert ">Pause<" in page and re.search("Check now|Checking…</button>", page) and ">Edit<" not in page and ">Archive<" not in page
     everything = person("all", scope="all", may=["pause"])
     db.run("UPDATE monitors SET state='archived' WHERE id=?", (world["mine"],))
