@@ -269,6 +269,10 @@ class Board:
             for kind in ("mobile", "desktop"):
                 s = speed.get(kind) or {}
                 rows.append((kind.capitalize(), s["error"] if "error" in s else f"{s.get('score')} · LCP {s.get('lcp_ms', 0) / 1000:.1f} s · CLS {s.get('cls')} · {s.get('page_kb')} KB"))
+            for label, key in (("Accessibility", "access"), ("Best practices", "practice"), ("SEO", "seo")):
+                scores = [(kind, get(speed, kind, key)) for kind in ("mobile", "desktop")]
+                if any(n is not None for _, n in scores):
+                    rows.append((label, " · ".join(f"{kind} {'-' if n is None else n}" for kind, n in scores)))
             out.append(("PageSpeed", rows))
         mail, black = rec.get("mail") or {}, rec.get("blacklist") or {}
         rows = [("SSL expires in", unit(rec.get("tls_days"), "days")), ("Domain", rec.get("domain") or "shared host, not checked"), ("Domain expires in", unit(rec.get("domain_days"), "days"))]

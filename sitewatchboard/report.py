@@ -112,9 +112,19 @@ def build(db, m, month):
         out["sections"].append(("Security", rows))
 
     rows = []
-    for code, label in (("speed", "Google score on phones"), ("speed_desktop", "Google score on computers")):
+    for code, label in (("speed", "Speed"), ("access", "Easy to use for everyone (accessibility)"), ("practice", "Good technical practice"), ("seo", "Basics for search engines (SEO), not the place in Google")):
+        parts = [f"{device} {found[-1]}" + (f" ({found[0]} at the first test of the month)" if found[0] != found[-1] else "")
+                 for device, found in (("phone", values(code)), ("computer", values(f"{code}_desktop"))) if found]
+        if parts:
+            rows.append((label, ", ".join(parts)))
+    if rows:
+        out["sections"].append(("Google scores for the homepage, 0 to 100", rows))
+
+    rows = []
+    for code, label, form in (("lcp", "Main content visible on a phone", lambda v: f"after {v / 1000:.1f} s on average, good is up to 2.5 s"), ("cls", "Layout jumps on a phone", lambda v: f"{v:.2f} on average, good is up to 0.1"),
+                              ("tbt", "Phone does not react while loading", lambda v: f"{v:.0f} ms on average, good is up to 200 ms")):
         if found := values(code):
-            rows.append((label, f"{found[-1]} of 100" + (f", {found[0]} at the start of the month" if len(found) > 1 and found[0] != found[-1] else "")))
+            rows.append((label, form(sum(found) / len(found))))
     if visits := values("requests"):
         rows.append(("Requests to the server", f"{sum(visits):,}"))
     if rows:

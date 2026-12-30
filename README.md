@@ -17,7 +17,7 @@ Website monitoring you host yourself. One dashboard shows whether your websites 
 
 **Every website, once a day**
 - SSL certificate and domain name expiry
-- Google PageSpeed (needs your own free key)
+- Google scores of the homepage: speed, accessibility, best practices and SEO basics (needs your own free key)
 - Mail records that protect against fake emails (SPF, DMARC)
 - Security headers, spam words on the homepage, spam blacklists
 - Whether the contact form is still on its page

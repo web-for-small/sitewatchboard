@@ -21,7 +21,7 @@ def april(db, add):
     db.run("UPDATE monitors SET created=?", (at(1, month=3),))
 
     def store(day, **wp):
-        db.run("INSERT INTO daily VALUES (?, ?, ?)", (m["id"], day, json.dumps({**GOOD, "wp": {**WP, **wp}, "log": {"requests": 100, "auth": {"login_posts": 5}}, "psi": {"mobile": {"score": 60 + int(day[-2:])}}})))
+        db.run("INSERT INTO daily VALUES (?, ?, ?)", (m["id"], day, json.dumps({**GOOD, "wp": {**WP, **wp}, "log": {"requests": 100, "auth": {"login_posts": 5}}, "psi": {"mobile": {"score": 60 + int(day[-2:]), "access": 100, "seo": 92, "lcp_ms": 2100, "cls": 0.012, "tbt_ms": 40}, "desktop": {"score": 99, "seo": 92}}})))
     store("2026-03-31", plugins_to_update=["seo"])
     for day in range(1, 31):
         db.run("INSERT INTO uptime (monitor_id, day, up_s, down_s, checks, failed, timed, ms_sum) VALUES (?, ?, ?, ?, 288, ?, 288, 28800)", (m["id"], f"2026-04-{day:02d}", 86400 - (3600 if day == 10 else 0), 3600 if day == 10 else 0, 12 if day == 10 else 0))
@@ -40,7 +40,9 @@ def test_report(db, april):
     assert (r["title"], r["uptime"], r["partial"], len(r["outages"]), r["backups"]) == ("April 2026", 99.86, False, 1, "28 / 30")
     assert r["updates"] == [("1 April", "seo (plugin)"), ("3 April", "WordPress 7.0 to 7.1")]
     assert rows["Longest outage"] == "1 h 0 min" and rows["Average answer time"] == "100 ms" and rows["Planned work"].startswith("2 h 0 min") and rows["Updates waiting now"] == "1"
-    assert rows["WordPress files compared with the original"] == "30 times, no changes" and rows["Login attempts"] == "150" and rows["Requests to the server"] == "3,000" and rows["Google score on phones"] == "90 of 100, 61 at the start of the month"
+    assert rows["WordPress files compared with the original"] == "30 times, no changes" and rows["Login attempts"] == "150" and rows["Requests to the server"] == "3,000" and rows["Speed"] == "phone 90 (61 at the first test of the month), computer 99"
+    assert rows["Easy to use for everyone (accessibility)"] == "phone 100" and rows["Basics for search engines (SEO), not the place in Google"] == "phone 92, computer 92" and "Good technical practice" not in rows
+    assert rows["Main content visible on a phone"] == "after 2.1 s on average, good is up to 2.5 s" and rows["Layout jumps on a phone"].startswith("0.01 ") and rows["Phone does not react while loading"].startswith("40 ms ")
     assert rows["Links on the website"] == "80 checked, none broken" and rows["Contact form"] == "is on its page" and rows["Domain name paid for"] == "200 more days"
 
 

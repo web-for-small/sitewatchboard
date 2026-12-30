@@ -79,6 +79,15 @@ def test_changes_since_yesterday():
     assert found(today, before) == {"spam": "critical", "speed": "warning"} and found(today) == {}
 
 
+def test_a_score_that_drops():
+    scores = lambda **k: {"psi": {"mobile": {"score": 90, "access": 100, "practice": 100, "seo": 100, **k}}}
+    assert found(scores(seo=91, access=91, practice=20), scores()) == {}
+    assert found(scores(seo=66, access=90), scores()) == {"seo-drop": "warning", "access-drop": "warning"}
+    assert found(scores(seo=66), scores(seo=66)) == {} and found(scores(seo=66), {"psi": {"mobile": {"score": 90}}}) == {} and found(scores(seo=66)) == {}
+    text = [p[1] for p in rules.evaluate([rules.Rule(a) for a in rules.ALERTS], SITE, scores(seo=66, access=80), scores())]
+    assert "SEO score dropped from 100 to 66: check that search engines may still show the homepage" in text and "Accessibility score dropped from 100 to 80" in text
+
+
 def test_hosting_accounts():
     assert found({"disk_pct": 84.9}, m=None) == {} and found({"disk_pct": 85}, m=None) == {"disk": "warning"} and found({"disk_pct": 96}, m=None) == {"disk-full": "critical"}
     assert found({"error": "x"}, m=None) == {"account": "warning"} and found({"error": "x", "disk_pct": 99}) == {}

@@ -13,9 +13,9 @@ SUMS = "checks = checks + excluded.checks, failed = failed + excluded.failed, ti
 # min() and max() with two values are NULL as soon as one is NULL, hence coalesce
 SUMS = SUMS.format(t="min(coalesce(ms_min, excluded.ms_min), coalesce(excluded.ms_min, ms_min))", u="max(coalesce(ms_max, excluded.ms_max), coalesce(excluded.ms_max, ms_max))")
 FROM_CHECKS = "count(*), sum(NOT ok), count(CASE WHEN ok THEN ms END), total(CASE WHEN ok THEN ms END), min(CASE WHEN ok THEN ms END), max(CASE WHEN ok THEN ms END)"
-VALUES = {code: m for code, m in rules.METRICS.items() if m.where == "site" and code != "speed_drop"}
+VALUES = {code: m for code, m in rules.METRICS.items() if m.where == "site" and not code.endswith("_drop")}
 # which values belong to which measurement; needed for old monthly averages, where the full record is gone
-HIDES = {"tls": ["tls_days"], "domain": ["domain_days"], "speed": ["speed", "speed_desktop", "lcp", "cls", "tbt", "page_kb"], "homepage": ["ttfb"], "headers": ["headers"], "core": ["core_days"],
+HIDES = {"tls": ["tls_days"], "domain": ["domain_days"], "speed": ["speed", "speed_desktop", "access", "access_desktop", "practice", "practice_desktop", "seo", "seo_desktop", "lcp", "cls", "tbt", "page_kb"], "homepage": ["ttfb"], "headers": ["headers"], "core": ["core_days"],
          "updates": ["update_days"], "php": ["php"], "plugins": ["plugins"], "users": ["new_users", "admins"], "cron": ["cron"], "mails": ["mails_failed"], "plugin_files": ["uploads_php"], "folder": ["folder_mb"], "database": ["db_mb", "autoload_kb"], "php_errors": ["php_fatals", "php_errors", "log_notes"],
          "5xx": ["http_5xx"], "traffic": ["requests", "traffic_mb", "http_4xx"], "logins": ["logins", "logins_ok", "signups", "signups_blocked"], "links": ["links_broken"]}
 

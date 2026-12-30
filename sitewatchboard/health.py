@@ -175,21 +175,27 @@ def blacklist(host):
     return out if len(unknown) == len(found) else {**out, "listed": [zone for zone, answer in found.items() if answer]}
 
 
+# Google measures all of these in one run: the name at Google -> the name in the daily record
+SCORES = {"performance": "score", "accessibility": "access", "best-practices": "practice", "seo": "seo"}
+
+
 def page_speed(url, key, pause=20):
     result = {}
     for strategy in ("mobile", "desktop"):
-        query = urllib.parse.urlencode({"url": url, "strategy": strategy, "category": "performance", "key": key})
+        query = urllib.parse.urlencode({"url": url, "strategy": strategy, "category": list(SCORES), "key": key}, doseq=True)
         for attempt in range(3):
             try:
                 r = net.fetch(f"https://www.googleapis.com/pagespeedonline/v5/runPagespeed?{query}", timeout=120, max_bytes=20_000_000)
                 data = json.loads(r.body)
                 if r.status != 200:
                     raise net.NetError(str(get(data, "error", "message") or f"HTTP {r.status}")[:160])
-                audits = data["lighthouseResult"]["audits"]
+                audits, found = data["lighthouseResult"]["audits"], data["lighthouseResult"]["categories"]
                 value = lambda name: audits[name]["numericValue"]
-                result[strategy] = {"score": round(data["lighthouseResult"]["categories"]["performance"]["score"] * 100),
+                result[strategy] = {"score": round(found["performance"]["score"] * 100),
                                     "lcp_ms": round(value("largest-contentful-paint")), "cls": round(value("cumulative-layout-shift"), 3),
-                                    "tbt_ms": round(value("total-blocking-time")), "page_kb": round(value("total-byte-weight") / 1024)}
+                                    "tbt_ms": round(value("total-blocking-time")), "page_kb": round(value("total-byte-weight") / 1024),
+                                    # a score Google could not work out is left out, the speed is still good
+                                    **{ours: round(score * 100) for name, ours in SCORES.items() if name != "performance" and _number(score := get(found, name, "score")) is not None}}
                 break
             except (net.NetError, ValueError, KeyError, TypeError) as e:
                 result[strategy] = {"error": str(e).replace(key, "***")[:160] if isinstance(e, net.NetError) else "Google sent an unexpected answer"}

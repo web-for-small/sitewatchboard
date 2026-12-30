@@ -4,6 +4,15 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.12.0 - 2026-12-30
+
+### Added
+- Three more scores from Google next to the speed, for mobile and desktop: accessibility, best practices and SEO. They come with the same daily test, so Google is not asked more often. They are on the page of the website, in *Data* and in the CSV file, and you can make your own alerts for them.
+- Two new alerts: the SEO score or the accessibility score lost 10 points or more since yesterday. A lower SEO score can mean that somebody hid the homepage from search engines by mistake.
+- The monthly report shows all four scores for phone and computer, and how the homepage loads on a phone. The SEO score checks technical basics, it says nothing about the place in Google.
+
+The WordPress plugin and the hosting script stay as they are.
+
 ## 1.11.5 - 2026-12-29
 
 ### Fixed

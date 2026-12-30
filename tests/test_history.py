@@ -183,7 +183,7 @@ def test_limited_people_see_only_their_data(browser, person, world):  # noqa: F8
 def test_every_value_can_be_switched_off():
     """A value nobody can switch off, or a typing mistake in a path, shows up here."""
     full = {"tls_days": 1, "domain_days": 1, "uptime_24h": 1, "outages_7d": 1, "resp_24h": 1, "php_fatals": 1, "php_errors": 1, "php_error_groups": [], "core_waiting_days": 1, "updates_waiting": {"plugin:a": 1}, "blacklist": {"listed": ["x"]},
-            "psi": {k: {"score": 1, "lcp_ms": 1, "cls": 1, "tbt_ms": 1, "page_kb": 1} for k in ("mobile", "desktop")}, "http": {"ttfb_ms": 1, "total_ms": 1, "html_kb": 1, "sec_headers": 1, "spam_words": 1}, "mail": {"mx": True, "spf": False, "dmarc": None},
+            "psi": {k: {"score": 1, "lcp_ms": 1, "cls": 1, "tbt_ms": 1, "page_kb": 1, "access": 1, "practice": 1, "seo": 1} for k in ("mobile", "desktop")}, "http": {"ttfb_ms": 1, "total_ms": 1, "html_kb": 1, "sec_headers": 1, "spam_words": 1}, "mail": {"mx": True, "spf": False, "dmarc": None},
             "wp": {"core_updates": 1, "core_update_type": "major", "core_update_version": "8", "plugins_to_update": ["a"], "themes_to_update": [], "php": "8.0", "plugins_active": 1, "admins": 1, "new_users": 1, "registration_open": True, "cron_overdue": 1, "db_mb": 1, "autoload_kb": 1,
                    "core_checksums_ok": False, "core_modified": 1, "core_missing": 1, "logins_failed": 1, "logins_ok": 1, "mails_failed": 1, "uploads_php": 1, "folder_mb": 1, "plugins_verified": 1, "plugins_changed": ["a"],
                    "plugins_closed": ["a"], "plugins_old": ["a"], "suspicious_files": ["a"], "search_hidden": True, "errors_shown": True},

@@ -71,9 +71,9 @@ def test_homepage(site):
     assert "error" in health.homepage("http://127.0.0.1:1/")
 
 
-def google(score):
+def google(score, **more):
     audits = {n: {"numericValue": 1000} for n in ("largest-contentful-paint", "cumulative-layout-shift", "total-blocking-time", "total-byte-weight")}
-    return json.dumps({"lighthouseResult": {"categories": {"performance": {"score": score}}, "audits": audits}}).encode()
+    return json.dumps({"lighthouseResult": {"categories": {"performance": {"score": score}, **{k.replace("_", "-"): {"score": v} for k, v in more.items()}}, "audits": audits}}).encode()
 
 
 def test_page_speed_retries_and_hides_the_key(monkeypatch):
@@ -87,6 +87,21 @@ def test_page_speed_retries_and_hides_the_key(monkeypatch):
     assert r["mobile"]["score"] == 93 and r["desktop"]["score"] == 93 and len(calls) == 3
     monkeypatch.setattr(net, "fetch", lambda url, **kw: net.Response(400, {}, b'{"error":{"message":"bad KEY123"}}', url, 1, 1, False))
     assert health.page_speed("https://example.com/", "KEY123", pause=0)["mobile"] == {"error": "bad ***"}
+
+
+def test_all_scores_come_from_one_question(monkeypatch):
+    calls, answer = [], {"accessibility": 1, "best_practices": 0.96, "seo": 0.66}
+
+    def fetch(url, **kw):
+        calls.append(url)
+        return net.Response(200, {}, google(0.9, **answer), url, 1, 1, False)
+    monkeypatch.setattr(net, "fetch", fetch)
+    r = health.page_speed("https://example.com/", "K", pause=0)
+    assert len(calls) == 2 and all(url.count("category=") == 4 and "category=best-practices" in url for url in calls)
+    assert [r["mobile"][k] for k in ("score", "access", "practice", "seo")] == [90, 100, 96, 66] and r["desktop"]["seo"] == 66
+    answer.update(accessibility=None, seo="x")      # no score is not an error
+    r = health.page_speed("https://example.com/", "K", pause=0)["mobile"]
+    assert r["score"] == 90 and r["practice"] == 96 and "access" not in r and "seo" not in r and "error" not in r
 
 
 def test_plugin_signature(site):

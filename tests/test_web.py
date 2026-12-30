@@ -465,6 +465,13 @@ def test_dashboard_stays_small(browser, db, add):
     assert (size() - empty) / 10 < 9000
 
 
+def test_the_other_scores_are_shown(browser, db, add):
+    m = add()
+    db.run("INSERT INTO daily VALUES (?, ?, ?)", (m["id"], db.day(), json.dumps({"http": {"status": 200}, "psi": {"mobile": {"score": 80, "access": 97, "seo": 92}, "desktop": {"score": 99, "seo": 91}}})))
+    page = browser.text(f"/monitors/{m['id']}")
+    assert "mobile 97 · desktop -" in page and "mobile 92 · desktop 91" in page and "Best practices" not in page
+
+
 def test_both_pagespeed_scores_are_shown(browser, db, add):
     for name, mobile, desktop in (("A-site", {"score": 80}, {"score": 99}), ("B-site", {"score": 90}, {"score": 96}), ("C-site", {"score": 100}, {"error": "x"})):
         m = add(url=f"https://{name.lower()}.example", name=name)
