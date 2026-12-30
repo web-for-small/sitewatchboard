@@ -10,6 +10,28 @@ permissions:
   contents: read
 
 jobs:
+  # the authors of this project are people: no tool is named as an author or in a message
+  commits:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+      TITLE: ${{ github.event.pull_request.title }}
+      BODY: ${{ github.event.pull_request.body }}
+      WORDS: ${{ vars.BLOCKED_WORDS }}     # more words, separated by |, from the settings of the repository
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: |
+          { git log --format='%h %an <%ae> %cn <%ce>%n%B' "$BASE..$HEAD"; printf '%s\n' "$TITLE" "$BODY"; } > /tmp/messages
+          if grep -niE "^co-authored-by:|^.{0,4}generated with${WORDS:+|$WORDS}" /tmp/messages; then
+            echo "::error::A commit, the title or the description names a tool or a co-author. Please remove it."
+            exit 1
+          fi
+
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -23,6 +45,28 @@ jobs:
       - run: pip install -e '.[test]'
       - run: pytest -q
       - run: find connectors -name '*.php' -print0 | xargs -0 -n1 php -l
+
+  # an image to try a change before it is released, only for branches of this repository
+  preview:
+    needs: test
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository }}:pr-${{ github.event.pull_request.number }}
 
   image:
     needs: test

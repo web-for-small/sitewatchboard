@@ -1,0 +1,30 @@
+name: Something does not work
+description: Tell us what happened
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Everybody can read this. Please leave out passwords, keys and private addresses. Report a security problem as described in SECURITY.md, not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "docker compose exec app python -m sitewatchboard version"
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Lines from the log
+      description: "docker compose logs --tail 50 app"
+      render: text
