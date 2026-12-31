@@ -5,13 +5,18 @@
 <form method="get" class="filter graph-form">
 <label>Show <select name="what">{% for group, rows in choices %}<optgroup label="{{ group }}">{% for code, label in rows %}<option value="{{ code }}"{{ " selected" if code == r.code }}>{{ label }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
 <label>Time <select name="period">{% for key, label in periods.items() %}<option value="{{ key }}"{{ " selected" if key == kept.period }}>{{ label }}</option>{% endfor %}</select></label>
-<label>Websites <select name="where"><option value="">All websites</option>{% for key, (name, rows) in groups.items() %}<optgroup label="{{ name }}"><option value="g{{ key }}"{{ " selected" if kept.where == "g%d"|format(key) }}>Everything in {{ name }}</option>{% for m in rows %}<option value="m{{ m.id }}"{{ " selected" if kept.where == "m%d"|format(m.id) }}>{{ m.name }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
-<label><input type="checkbox" name="same" value="1"{{ " checked" if kept.same }}> Same scale</label>
+<label>Draw <select name="together"><option value="">One graph per website</option><option value="1"{{ " selected" if kept.together }}>All in one graph</option></select></label>
+<details class="choose"><summary class="btn">{% if kept.where %}{{ kept.where|length }} chosen{% else %}All websites{% endif %}</summary><div><p class="quiet">Tick what you want to see. Nothing ticked means all.</p>
+{% for key, (name, rows) in groups.items() %}<fieldset><legend>{{ name }}</legend>{% if rows|length > 1 %}<label><input type="checkbox" name="where" value="g{{ key }}"{{ " checked" if "g%d"|format(key) in kept.where }}> <b>All of them</b></label>{% endif %}
+{% for m in rows %}<label><input type="checkbox" name="where" value="m{{ m.id }}"{{ " checked" if "m%d"|format(m.id) in kept.where }}> {{ m.name }}</label>{% endfor %}</fieldset>{% endfor %}</div></details>
+{% if not kept.together %}<label><input type="checkbox" name="same" value="1"{{ " checked" if kept.same }}> Same scale</label>{% endif %}
 <button class="btn primary">Draw</button>{% if r.graphs %}<a class="btn" href="{{ url_for('graph_csv', **kept) }}">Download CSV</a>{% endif %}</form>
 {% if r.graphs %}
 <h2>{{ r.label }}{% if r.unit %} in {{ r.unit }}{% endif %}</h2>
-<p class="quiet">{{ steps[r.step] }}{% if r.counted and r.step == "day" %} A day is counted on the next morning, so today is missing.{% elif not r.counted %} The scale does not start at zero, so small changes can be seen.{% endif %}</p>
-<div class="graphs">{% for g in r.graphs %}<figure><figcaption><b>{{ g.name }}</b><span>{{ g.text }}</span></figcaption>{{ g.svg }}</figure>{% endfor %}</div>
+<p class="quiet">{{ steps[r.step] }}{% if kept.period == "1" and r.step != "hour" %} This is measured once a day, so choose a longer time.{% endif %}{% if r.counted and r.step == "day" %} A day is counted on the next morning, so today is missing.{% elif not r.counted %} The scale fits the values, so it may not start at zero.{% endif %}</p>
+{% if r.together|length > 1 %}<p class="quiet">Eight websites fit into one graph, so there are {{ r.together|length }} graphs with the same scale.</p>{% endif %}
+{% for t in r.together %}<div class="graphs one"><figure>{{ t.svg }}<ul class="keys">{% for colour, name, text in t["keys"] %}<li><i style="background:{{ colour }}"></i><b>{{ name }}</b> <span>{{ text }}</span></li>{% endfor %}</ul></figure></div>{% endfor %}
+{% if not r.together %}<div class="graphs">{% for g in r.graphs %}<figure><figcaption><b>{{ g.name }}</b><span>{{ g.text }}</span></figcaption>{{ g.svg }}</figure>{% endfor %}</div>{% endif %}
 <h2>Numbers</h2>{% set percent = "%" if r.unit == "%" else "" %}
 <div class="scroll"><table class="inc data"><tr><th>Name</th>{% if r.counted %}<th>Average a day</th><th>Lowest</th><th>Highest</th><th>Last</th>{% else %}<th>First</th><th>Last</th><th>Change</th><th>Average</th><th>Lowest</th><th>Highest</th>{% endif %}</tr>
 {% for g in r.graphs %}<tr><td>{{ g.name }}</td>{% if r.counted %}<td>{{ show(g.mean, percent) }}</td><td>{{ show(g.low, percent) }}</td><td>{{ show(g.high, percent) }}</td><td>{{ show(g.last, percent) }}</td>{% else %}<td>{{ show(g.first, percent) }}</td><td>{{ show(g.last, percent) }}</td><td>{{ show(g.change, percent, True) }}</td><td>{{ show(g.mean, percent) }}</td><td>{{ show(g.low, percent) }}</td><td>{{ show(g.high, percent) }}</td>{% endif %}</tr>{% endfor %}</table></div>

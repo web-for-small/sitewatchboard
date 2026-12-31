@@ -329,18 +329,20 @@ def create_app(db, engine, setup_code=None):
     # ---------- graphs of one measurement for many websites ----------
     def graph():
         a, admin = request.args, g.user.admin
-        code, period, chosen = a.get("what", "logins"), a.get("period", "30"), a.get("where", "")
+        code, period, chosen = a.get("what", "logins"), a.get("period", "30"), [x for x in dict.fromkeys(a.getlist("where")) if x]
         if code not in {x for _, group in graphs.choices(admin) for x, _ in group} or period not in graphs.PERIODS:
             abort(404)
         sites = db.all(f"SELECT m.*, coalesce(g.name, 'No group') AS group_name FROM monitors m LEFT JOIN groups g ON g.id = m.group_id WHERE m.kind='site' AND m.state != 'archived'{g.user.scope()} ORDER BY g.position IS NULL, g.position, g.name, m.name COLLATE NOCASE")
         groups = {}
         for m in sites:
             groups.setdefault(m["group_id"] or 0, (m["group_name"], []))[1].append(m)
-        wanted = {f"m{m['id']}": [m] for m in sites} | {f"g{key}": rows for key, (_, rows) in groups.items()} | {"": sites}
-        if chosen not in wanted:
+        wanted = {f"m{m['id']}": [m] for m in sites} | {f"g{key}": rows for key, (_, rows) in groups.items()}
+        if any(x not in wanted for x in chosen):
             abort(404)
-        things = db.all("SELECT * FROM connections ORDER BY name COLLATE NOCASE") if code in graphs.ACCOUNT else wanted[chosen]
-        return graphs.build(db, code, things, period, dt.date.fromisoformat(db.day()), bool(a.get("same"))), groups, {"what": code, "period": period, "where": chosen, **({"same": 1} if a.get("same") else {})}
+        picked = {m["id"] for x in chosen for m in wanted[x]}
+        things = db.all("SELECT * FROM connections ORDER BY name COLLATE NOCASE") if code in graphs.ACCOUNT else [m for m in sites if not chosen or m["id"] in picked]
+        ways = {k: "1" for k in ("same", "together") if a.get(k) == "1"}
+        return graphs.build(db, code, things, period, dt.date.fromisoformat(db.day()), **{k: True for k in ways}), groups, {"what": code, "period": period, "where": chosen, **ways}
 
     @app.get("/graphs")
     def graph_page():

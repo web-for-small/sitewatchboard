@@ -4,6 +4,15 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.14.0 - 2026-12-31
+
+### Added
+- *Graphs* can draw up to eight websites in one graph, each in its own colour, or one graph per website as before.
+- Tick any websites or groups you want to see, not only one or all.
+- More points: uptime and response time have one value per hour for the last 24 hours and the last 7 days. Long times stay per day much longer before they become weeks. Every value has a dot when there is room for it, and there are more dates below the graphs.
+
+The WordPress plugin and the hosting script stay as they are.
+
 ## 1.13.0 - 2026-12-31
 
 ### Added
