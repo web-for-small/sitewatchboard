@@ -1,18 +1,21 @@
-"""Graphs from the stored history: one measurement, one graph per website, over a chosen time."""
+"""Graphs from the stored history: one measurement over a chosen time, one graph per website or one for all of them."""
 import datetime as dt
 import json
 import math
+import time
 
 from markupsafe import Markup
 
 from . import charts, health, history, rules
 
-PERIODS = {"7": "Last 7 days", "30": "Last 30 days", "90": "Last 90 days", "365": "Last 12 months", "all": "Everything stored"}
-STEPS = {"day": "One value per day.", "week": "One value per week: the average of its days.", "month": "One value per month: the average of its days."}
+PERIODS = {"1": "Last 24 hours", "7": "Last 7 days", "30": "Last 30 days", "90": "Last 90 days", "365": "Last 12 months", "all": "Everything stored"}
+HOURS = {"1": 24, "7": 168}         # these times are drawn per hour, for what is checked all day
+STEPS = {"hour": "One value per hour.", "day": "One value per day.", "week": "One value per week: the average of its days.", "month": "One value per month: the average of its days."}
 OWN = {"uptime": ("Uptime", "%", "Availability"), "resp": ("Average response time", "ms", "Availability")}       # from the table of the checks
 SITE = {code: m for code, m in history.VALUES.items() if code not in ("uptime_24h", "resp_24h", "outages_7d")}
 ACCOUNT = {code: m for code, m in rules.METRICS.items() if m.where == "account"}
 WIDE, NARROW = (520, 150), (330, 140)
+TOGETHER = len(charts.SERIES)
 
 
 def counted(code):
@@ -62,6 +65,12 @@ def _site(db, m, code, first):
     if counted(code):
         days = {(dt.date.fromisoformat(d) - dt.timedelta(days=1)).isoformat(): v for d, v in days.items()}
     return {d: v for d, v in days.items() if v[1]}, {k: v for k, v in months.items() if v[1]}
+
+
+def _hours(db, m, code, first):
+    """{start of the hour: (sum, number of values)}"""
+    total, count = {"uptime": ("100.0 * (checks - failed)", "checks"), "resp": ("ms_sum", "timed")}[code]
+    return {r["hour"]: (r["total"], r["count"]) for r in db.all(f"SELECT hour, {total} AS total, {count} AS count FROM hourly WHERE monitor_id=? AND hour >= ?", (m["id"], first)) if r["count"]}
 
 
 def _account(db, c, code, first):
@@ -116,23 +125,49 @@ def room(values, top=None):
     return max(low, 0) if min(values) >= 0 else low, min(high, top) if top else high
 
 
-def _title(step, day):
+def _title(step, day, tz):
+    if step == "hour":
+        return f"{dt.datetime.fromtimestamp(day, tz):%a %-d %b, %H:%M}"
     return f"{day:%B %Y}" if step == "month" else f"week of {day:%-d %b %Y}" if step == "week" else f"{day:%a %-d %b %Y}"
 
 
-def _draw(code, step, slots, values, scale):
-    """`scale` has all values the graph must have room for."""
-    kind, name = unit(code), label(code)
-    points = [(i, values.get(day), f"{_title(step, day)} · " + (show(values[day], kind) if day in values else "no value")) for i, day in enumerate(slots)]
-    form = "%b %Y" if step == "month" else "%-d %b"
-    ends = [(0, f"{slots[0]:{form}}"), (len(slots) - 1, f"{slots[-1]:{form}}")] if len(slots) > 1 else [(0, f"{slots[0]:{form}}")]
-    options = {"label": name, "xlabels": ends, "pad": (46, 8, 8, 16)}
-    if counted(code):
-        draw = lambda w, h: charts.bars([(v, tip) for _, v, tip in points], w=w, h=h, ymax=max(charts.nice_max(max(scale) * 1.1), 2), few=1, **options)
+def _marks(step, slots, tz, most=5):
+    """The dates below a graph: the first, the last and some between them, with the same distance."""
+    if step == "hour":
+        form = "%H:%M" if len(slots) <= 24 else "%-d %b"
+        text = lambda ts: dt.datetime.fromtimestamp(ts, tz).strftime(form)
     else:
-        low, high = room(scale, 100 if kind == "%" or max(scale) <= 100 and "score" in name else None)
-        draw = lambda w, h: charts.line(points, w=w, h=h, ymin=low, ymax=high, few=1, **options)
+        text = lambda day: day.strftime("%b %Y" if step == "month" else "%-d %b")
+    last = len(slots) - 1
+    every = max(math.ceil(last / (most - 1)), 1)
+    places = [0, *(i for i in range(every, last, every) if last - i >= every * 0.7), *([last] if last else [])]
+    return [(i, text(slots[i])) for i in places]
+
+
+def _scale(code, values):
+    if counted(code):
+        return 0, max(charts.nice_max(max(values) * 1.1), 2)
+    return room(values, 100 if unit(code) == "%" or max(values) <= 100 and "score" in label(code) else None)
+
+
+def _draw(code, step, slots, values, scale, tz):
+    """The graph of one website. `scale` has all values it must have room for."""
+    kind, (low, high) = unit(code), _scale(code, scale)
+    points = [(i, values.get(day), f"{_title(step, day, tz)} · " + (show(values[day], kind) if day in values else "no value")) for i, day in enumerate(slots)]
+
+    def draw(w, h):
+        options = {"label": label(code), "xlabels": _marks(step, slots, tz, 5 if w > 400 else 3), "pad": (46, 8, 8, 16), "w": w, "h": h, "few": 1}
+        return charts.bars([(v, tip) for _, v, tip in points], ymax=high, **options) if counted(code) else charts.line(points, ymin=low, ymax=high, dots=True, **options)
     return Markup(f'<div class="big-screen">{draw(*WIDE)}</div><div class="phone">{draw(*NARROW)}</div>')
+
+
+def _draw_together(code, step, slots, graphs, scale, tz):
+    kind, (low, high), titles = unit(code), _scale(code, scale), [_title(step, day, tz) for day in slots]
+    series = [(g["name"], [g["values"].get(day) for day in slots]) for g in graphs]
+
+    def draw(w, h, names):
+        return charts.lines(series, titles, lambda v: show(v, kind), low, high, w=w, h=h, label=f"{label(code)}: {', '.join(g['name'] for g in graphs)}", xlabels=_marks(step, slots, tz, 7 if names else 3), names=names)
+    return {"svg": Markup(f'<div class="big-screen">{draw(1100, 320, True)}</div><div class="phone">{draw(330, 240, False)}</div>'), "keys": [(colour, g["name"], g["text"]) for g, colour in zip(graphs, charts.SERIES, strict=False)]}
 
 
 def _facts(code, step, values):
@@ -151,39 +186,54 @@ def _facts(code, step, values):
     return {**facts, "text": text}
 
 
-def build(db, code, things, period, today, same=False):
-    """`things` are websites, or hosting accounts for the measurements of an account."""
-    if counted(code):
-        today -= dt.timedelta(days=1)       # today is counted tomorrow
-    first = "" if period == "all" else (today - dt.timedelta(days=int(period) - 1)).isoformat()
-    read, stored = _account if code in ACCOUNT else _site, []
-    for thing in things:
-        days, months = read(db, thing, code, first)
-        stored.append((thing, {dt.date.fromisoformat(d): v for d, v in days.items() if d >= first}, {dt.date.fromisoformat(f"{x}-01"): v for x, v in months.items()}))
+def build(db, code, things, period, today, same=False, together=False, now=None):
+    """`things` are websites, or hosting accounts for the measurements of an account. together: all in one graph, eight at most."""
+    tz, stored = db.tz(), []
+    result = {"code": code, "label": label(code), "unit": unit(code), "counted": counted(code), "graphs": [], "together": [], "step": "day", "slots": [], "tz": tz}
+    if code in OWN and period in HOURS:
+        end = int((now or time.time()) // 3600) * 3600
+        stored = [(thing, _hours(db, thing, code, end - (HOURS[period] - 1) * 3600), {}) for thing in things]
+        step = "hour"
+    else:
+        if counted(code):
+            today -= dt.timedelta(days=1)       # today is counted tomorrow
+        first = "" if period == "all" else (today - dt.timedelta(days=int(period) - 1)).isoformat()
+        read = _account if code in ACCOUNT else _site
+        for thing in things:
+            days, months = read(db, thing, code, first)
+            stored.append((thing, {dt.date.fromisoformat(d): v for d, v in days.items() if d >= first}, {dt.date.fromisoformat(f"{x}-01"): v for x, v in months.items()}))
+        step = None
+    result["empty"] = [t["name"] for t, days, months in stored if not days and not months]
     every = [d for _, days, months in stored for d in (*days, *months)]
-    result = {"code": code, "label": label(code), "unit": unit(code), "counted": counted(code), "graphs": [], "empty": [t["name"] for t, days, months in stored if not days and not months], "step": "day", "slots": []}
     if not every:
         return result
     begin, end = min(every), max(every)
-    length = (end - begin).days
-    step = "month" if any(months for _, _, months in stored) or length > 730 else "week" if length > 100 else "day"
-    slots = _slots(step, begin, end)
+    if not step:
+        # as many points as there are; bars need more room than a line
+        length, most = (end - begin).days, 190 if counted(code) and not together else 400
+        step = "month" if any(months for _, _, months in stored) or length > 1100 else "week" if length > most else "day"
+    slots = list(range(begin, end + 1, 3600)) if step == "hour" else _slots(step, begin, end)
     for thing, days, months in stored:
         sums = dict(months)
         for day, value in days.items():
-            _add(sums, _start(step, day), value)
+            _add(sums, day if step == "hour" else _start(step, day), value)
         if sums:
             result["graphs"].append({"id": thing["id"], "name": thing["name"], "values": {d: total / count for d, (total, count) in sums.items()}})
-    together = [v for g in result["graphs"] for v in g["values"].values()]
+    everything = [v for g in result["graphs"] for v in g["values"].values()]
     for g in result["graphs"]:
-        g.update(svg=_draw(code, step, slots, g["values"], together if same else g["values"].values()), **_facts(code, step, g["values"]))
+        g.update(_facts(code, step, g["values"]))
+        if not together:
+            g["svg"] = _draw(code, step, slots, g["values"], everything if same else g["values"].values(), tz)
+    if together:
+        result["together"] = [_draw_together(code, step, slots, result["graphs"][i:i + TOGETHER], everything, tz) for i in range(0, len(result["graphs"]), TOGETHER)]
     return {**result, "step": step, "slots": slots}
 
 
 def table(result):
     """The numbers behind the graphs, for a CSV file: one row per day, one column per website."""
     form = "%Y-%m" if result["step"] == "month" else "%Y-%m-%d"
-    yield [{"day": "Day", "week": "Week from", "month": "Month"}[result["step"]], *(g["name"] for g in result["graphs"])]
+    written = lambda day: dt.datetime.fromtimestamp(day, result["tz"]).strftime("%Y-%m-%d %H:%M") if result["step"] == "hour" else day.strftime(form)
+    yield [{"hour": "Hour", "day": "Day", "week": "Week from", "month": "Month"}[result["step"]], *(g["name"] for g in result["graphs"])]
     for day in result["slots"]:
         values = [g["values"].get(day) for g in result["graphs"]]
-        yield [day.strftime(form), *(int(v) if v is not None and float(v).is_integer() else v and round(v, 3) for v in values)]
+        yield [written(day), *(int(v) if v is not None and float(v).is_integer() else v and round(v, 3) for v in values)]

@@ -58,15 +58,17 @@ def test_a_size_shows_its_change_and_a_gap_stays_a_gap(db, add, fill):
 
 def test_long_times_become_weeks_and_old_months_stay(db, add, fill):
     m = add()
-    fill(m, {i: folder(100 + i % 7) for i in range(200)})
-    r = graphs.build(db, "folder_mb", [m], "365", TODAY)
+    fill(m, {i: {**folder(100 + i % 7), **logins(1)} for i in range(500)})
+    assert graphs.build(db, "folder_mb", [m], "365", TODAY)["step"] == "day"
+    assert graphs.build(db, "logins", [m], "365", TODAY)["step"] == "week" and graphs.build(db, "logins", [m], "365", TODAY, together=True)["step"] == "day"
+    r = graphs.build(db, "folder_mb", [m], "all", TODAY)
     assert r["step"] == "week" and all(d.weekday() == 0 for d in r["slots"])
     assert r["graphs"][0]["values"][dt.date(2026, 12, 21)] == pytest.approx(103)
-    db.run("INSERT INTO monthly VALUES (?, '2025-11', 90, 10, 0, 0, 2, 300, 1, 2, ?)", (m["id"], json.dumps({"folder_mb": [150, 3]})))
+    db.run("INSERT INTO monthly VALUES (?, '2025-03', 90, 10, 0, 0, 2, 300, 1, 2, ?)", (m["id"], json.dumps({"folder_mb": [150, 3]})))
     r = graphs.build(db, "folder_mb", [m], "all", TODAY)
-    assert r["step"] == "month" and r["slots"][0] == dt.date(2025, 11, 1) and r["graphs"][0]["values"][dt.date(2025, 11, 1)] == 50
-    assert graphs.build(db, "uptime", [m], "all", TODAY)["graphs"][0]["values"] == {dt.date(2025, 11, 1): 90}
-    assert graphs.build(db, "resp", [m], "all", TODAY)["graphs"][0]["values"] == {dt.date(2025, 11, 1): 150}
+    assert r["step"] == "month" and r["slots"][0] == dt.date(2025, 3, 1) and r["graphs"][0]["values"][dt.date(2025, 3, 1)] == 50
+    assert graphs.build(db, "uptime", [m], "all", TODAY)["graphs"][0]["values"] == {dt.date(2025, 3, 1): 90}
+    assert graphs.build(db, "resp", [m], "all", TODAY)["graphs"][0]["values"] == {dt.date(2025, 3, 1): 150}
 
 
 def test_every_measurement_can_be_drawn(db, add, fill):
@@ -144,3 +146,68 @@ def test_the_page_and_the_csv(browser, db, add, fill):
     assert "Nothing stored for this choice" in browser.text("/graphs?what=folder_mb")
     for bad in ("what=nothing", "period=5", "where=m999", "where=x"):
         assert browser.get(f"/graphs?{bad}").status_code == 404
+
+
+def test_uptime_and_response_per_hour(db, add):
+    m, now = add(), 1798700000
+    hour = now // 3600 * 3600
+    for ago, failed, ms in ((0, 0, 300), (1, 15, 100), (3, 0, 200), (30, 0, 900)):
+        db.run("INSERT INTO hourly VALUES (?, ?, 30, ?, 10, ?, 1, 2)", (m["id"], hour - ago * 3600, failed, ms * 10))
+    r = graphs.build(db, "uptime", [m], "1", TODAY, now=now)
+    assert r["step"] == "hour" and len(r["slots"]) == 4 and r["graphs"][0]["values"] == {hour: 100, hour - 3600: 50, hour - 3 * 3600: 100}
+    r = graphs.build(db, "resp", [m], "7", TODAY, now=now)
+    assert len(r["slots"]) == 31 and r["graphs"][0]["values"][hour - 30 * 3600] == 900
+    rows = list(graphs.table(r))
+    assert rows[0][0] == "Hour" and rows[-1] == [dt.datetime.fromtimestamp(hour, db.tz()).strftime("%Y-%m-%d %H:%M"), 300]
+    assert graphs.build(db, "resp", [m], "30", TODAY, now=now)["step"] == "day"
+
+
+def test_every_value_gets_a_dot_when_there_is_room(db, add, fill):
+    m = add()
+    fill(m, {i: folder(100 + i) for i in range(20)})
+    svg = graphs.build(db, "folder_mb", [m], "30", TODAY)["graphs"][0]["svg"]
+    assert svg.count('r="2.5"') == 40           # for the wide and for the narrow graph
+    fill(m, {i: folder(100 + i) for i in range(20, 300)})
+    assert graphs.build(db, "folder_mb", [m], "365", TODAY)["graphs"][0]["svg"].count('r="2.5"') == 0
+
+
+def test_several_websites_in_one_graph(db, add, fill):
+    sites = [add(name=f"Site <{i}>", url=f"https://s{i}.example.com") for i in range(10)]
+    for i, m in enumerate(sites):
+        fill(m, {0: folder(100 * i + 1), 1: folder(100 * i + 1)} if i else {2: folder(5)})
+    r = graphs.build(db, "folder_mb", sites, "30", TODAY, together=True)
+    assert [len(t["keys"]) for t in r["together"]] == [8, 2] and "svg" not in r["graphs"][0]
+    first = r["together"][0]
+    assert len({colour for colour, _, _ in first["keys"]}) == 8 and first["keys"][1][1:] == ("Site <1>", "101 MB now, no change")
+    assert "Site <" not in first["svg"] and "701 MB  Site &lt;7&gt;\n601 MB  Site &lt;6&gt;" in first["svg"]
+    for code in ("logins", "uptime", "seo"):
+        assert graphs.build(db, code, sites, "all", TODAY, together=True)["together"] == []
+
+
+def test_names_beside_the_lines_do_not_overlap():
+    from sitewatchboard.charts import _apart
+    for wanted in ([50] * 8, [300] * 8, [4] * 8, [10, 200, 12, 11], [298, 5, 299]):
+        found = _apart(wanted, 4, 302, 14)
+        order = sorted(found)
+        assert order[0] >= 4 and order[-1] <= 302 and all(b - a >= 13.99 for a, b in zip(order, order[1:], strict=False))
+
+
+def test_tick_several_websites(browser, db, add):
+    sites = [add(name=f"Shop-{i}", url=f"https://s{i}.example.com") for i in range(3)]
+    for m in sites:
+        db.run("INSERT INTO daily VALUES (?, ?, ?)", (m["id"], db.day(), json.dumps(logins(2))))
+    two = f"where=m{sites[0]['id']}&where=m{sites[2]['id']}"
+    page = browser.text(f"/graphs?{two}")
+    assert page.count("<figure>") == 2 and "2 chosen" in page and page.count(" checked>") == 2
+    page = browser.text(f"/graphs?{two}&together=1")
+    assert page.count("<figure>") == 1 and page.count("<li><i style") == 2 and f"/graphs.csv?what=logins&amp;period=30&amp;{two.replace('&', '&amp;')}&amp;together=1" in page
+    assert browser.text(f"/graphs.csv?{two}").splitlines()[0] == "Day,Shop-0,Shop-2"
+    assert browser.text("/graphs?where=").count("<figure>") == 3 and browser.get(f"/graphs?{two}&where=m999").status_code == 404
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 8, 24, 31, 168, 400])
+def test_dates_below_a_graph(count):
+    slots = [TODAY + dt.timedelta(days=i) for i in range(count)]
+    for most in (3, 5, 7):
+        places = [i for i, _ in graphs._marks("day", slots, None, most)]
+        assert places[0] == 0 and places[-1] == count - 1 and len(places) == len(set(places)) <= most and len({b - a for a, b in zip(places, places[1:-1], strict=False)}) <= 1
