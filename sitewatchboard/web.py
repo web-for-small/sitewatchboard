@@ -3,6 +3,7 @@ import csv
 import datetime as dt
 import io
 import ipaddress
+import itertools
 import json
 import os
 import re
@@ -19,7 +20,7 @@ from flask.sessions import SecureCookieSessionInterface
 from werkzeug.exceptions import NotFound
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import __version__, accounts, acks, charts, forms, health, history, mailbox, maintenance, net, notify, report, rules
+from . import __version__, accounts, acks, charts, forms, graphs, health, history, mailbox, maintenance, net, notify, report, rules
 from .board import Board
 from .engine import check_port, check_site, duration
 
@@ -271,6 +272,23 @@ def create_app(db, engine, setup_code=None):
         return render_template("this_monitor.html", s=Board(db, engine).self_page())
 
     # ---------- the stored results as a table ----------
+    def csv_file(rows, name):
+        """Sent piece by piece, so a long table does not fill the memory."""
+        def lines():
+            out = io.StringIO()
+            write = csv.writer(out)
+            # a text that starts like a formula must not run in a spreadsheet
+            safe = lambda v: "" if v is None else "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+            for i, row in enumerate(rows):
+                write.writerow([safe(v) for v in row])
+                if i % 500 == 0:
+                    yield out.getvalue()
+                    out.seek(0)
+                    out.truncate()
+            yield out.getvalue()
+        name = re.sub(r"[^A-Za-z0-9.-]+", "-", name).strip("-.") or "data"
+        return Response(lines(), mimetype="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
+
     def table(monitor_id):
         m, a = find(monitor_id), request.args
         view = a.get("view", "checks")
@@ -306,21 +324,33 @@ def create_app(db, engine, setup_code=None):
     def data_csv(monitor_id):
         m, t = table(monitor_id)
 
-        def lines():
-            out = io.StringIO()
-            write = csv.writer(out)
-            # a text that starts like a formula must not run in a spreadsheet
-            safe = lambda v: "" if v is None else "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
-            write.writerow(t.heads())
-            for i, row in enumerate(t.rows()):
-                write.writerow([safe(v) for v in row])
-                if i % 500 == 0:
-                    yield out.getvalue()
-                    out.seek(0)
-                    out.truncate()
-            yield out.getvalue()
-        name = re.sub(r"[^A-Za-z0-9.-]+", "-", m["name"]).strip("-.") or "monitor"
-        return Response(lines(), mimetype="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}-{t.view}.csv"'})
+        return csv_file(itertools.chain([t.heads()], t.rows()), f"{m['name']}-{t.view}")
+
+    # ---------- graphs of one measurement for many websites ----------
+    def graph():
+        a, admin = request.args, g.user.admin
+        code, period, chosen = a.get("what", "logins"), a.get("period", "30"), a.get("where", "")
+        if code not in {x for _, group in graphs.choices(admin) for x, _ in group} or period not in graphs.PERIODS:
+            abort(404)
+        sites = db.all(f"SELECT m.*, coalesce(g.name, 'No group') AS group_name FROM monitors m LEFT JOIN groups g ON g.id = m.group_id WHERE m.kind='site' AND m.state != 'archived'{g.user.scope()} ORDER BY g.position IS NULL, g.position, g.name, m.name COLLATE NOCASE")
+        groups = {}
+        for m in sites:
+            groups.setdefault(m["group_id"] or 0, (m["group_name"], []))[1].append(m)
+        wanted = {f"m{m['id']}": [m] for m in sites} | {f"g{key}": rows for key, (_, rows) in groups.items()} | {"": sites}
+        if chosen not in wanted:
+            abort(404)
+        things = db.all("SELECT * FROM connections ORDER BY name COLLATE NOCASE") if code in graphs.ACCOUNT else wanted[chosen]
+        return graphs.build(db, code, things, period, dt.date.fromisoformat(db.day()), bool(a.get("same"))), groups, {"what": code, "period": period, "where": chosen, **({"same": 1} if a.get("same") else {})}
+
+    @app.get("/graphs")
+    def graph_page():
+        result, groups, kept = graph()
+        return render_template("graphs.html", r=result, groups=groups, kept=kept, choices=graphs.choices(g.user.admin), periods=graphs.PERIODS, steps=graphs.STEPS, show=graphs.show)
+
+    @app.get("/graphs.csv")
+    def graph_csv():
+        result, _, kept = graph()
+        return csv_file(graphs.table(result), f"{result['label']}-{kept['period']}")
 
     # ---------- monthly reports ----------
     def wanted_month():

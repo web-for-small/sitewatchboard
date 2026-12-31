@@ -150,6 +150,8 @@ Every single check is kept for 14 days, averages per hour for 90 days, and avera
 
 *All data and CSV download* on the page of a website shows the stored numbers as a table: every check with its response time, or averages per hour, day and month.
 
+*Graphs* in the menu draws any measurement from the history: login attempts per day, the size of the website folder or the database, PHP errors, Google scores, uptime and more. Choose one website, a group or all of them, and the time. There is one graph per website, a table with the numbers below, and a CSV file. Administrators can also see how full their hosting accounts are.
+
 ## Users
 
 Under *Users* you can give other people a login, for example the owner of a website.

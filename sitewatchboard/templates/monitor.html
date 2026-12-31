@@ -19,6 +19,7 @@
 <p>With extra lines for the dashboard card:</p><pre>curl -fsS -H "Content-Type: application/json" -d '{"status":"up","msg":"OK","details":{"Size":"4.1 GB","Files":"262000"}}' "{{ report }}"</pre></div>
 {% endif %}
 {% if m.kind == "site" %}{{ ui.site_detail(s) }}
+{% if m.state != "archived" %}<p><a href="{{ url_for('graph_page', where="m%d"|format(m.id)) }}">Graphs from the history of this website</a></p>{% endif %}
 {% if s.history %}<h2>Last {{ s.history|length }} health check{{ "s" if s.history|length != 1 }}</h2>
 <div class="scroll"><table class="inc"><tr><th>Day</th><th>Uptime</th><th>Response</th><th>Speed</th><th>PHP errors</th><th>Updates waiting</th><th>SSL days</th></tr>
 {% for day, r, errors in s.history %}<tr><td>{{ day }}</td><td>{{ r.uptime_24h ~ "%" if r.uptime_24h is not none else "-" }}</td><td>{{ r.resp_24h ~ " ms" if r.resp_24h is not none else "-" }}</td><td>{{ (r.psi or {}).get("mobile", {}).get("score", "-") }}</td><td>{{ errors if errors is not none else "-" }}</td><td>{{ (r.updates_waiting|length) + (1 if (r.wp or {}).core_updates else 0) if r.wp else "-" }}</td><td>{{ r.tls_days if r.tls_days is not none else "-" }}</td></tr>{% endfor %}
