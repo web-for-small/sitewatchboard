@@ -8,8 +8,9 @@ from markupsafe import Markup
 
 from . import charts, health, history, rules
 
-PERIODS = {"1": "Last 24 hours", "7": "Last 7 days", "30": "Last 30 days", "90": "Last 90 days", "365": "Last 12 months", "all": "Everything stored"}
+PERIODS = {"1": "Last 24 hours", "7": "Last 7 days", "30": "Last 30 days", "90": "Last 90 days", "365": "Last 12 months", "all": "Everything stored", "own": "Own dates"}
 HOURS = {"1": 24, "7": 168}         # these times are drawn per hour, for what is checked all day
+FINE = 14                           # own dates too, up to so many days
 STEPS = {"hour": "One value per hour.", "day": "One value per day.", "week": "One value per week: the average of its days.", "month": "One value per month: the average of its days."}
 OWN = {"uptime": ("Uptime", "%", "Availability"), "resp": ("Average response time", "ms", "Availability")}       # from the table of the checks
 SITE = {code: m for code, m in history.VALUES.items() if code not in ("uptime_24h", "resp_24h", "outages_7d")}
@@ -67,10 +68,10 @@ def _site(db, m, code, first):
     return {d: v for d, v in days.items() if v[1]}, {k: v for k, v in months.items() if v[1]}
 
 
-def _hours(db, m, code, first):
+def _hours(db, m, code, first, last):
     """{start of the hour: (sum, number of values)}"""
     total, count = {"uptime": ("100.0 * (checks - failed)", "checks"), "resp": ("ms_sum", "timed")}[code]
-    return {r["hour"]: (r["total"], r["count"]) for r in db.all(f"SELECT hour, {total} AS total, {count} AS count FROM hourly WHERE monitor_id=? AND hour >= ?", (m["id"], first)) if r["count"]}
+    return {r["hour"]: (r["total"], r["count"]) for r in db.all(f"SELECT hour, {total} AS total, {count} AS count FROM hourly WHERE monitor_id=? AND hour BETWEEN ? AND ?", (m["id"], first, last)) if r["count"]}
 
 
 def _account(db, c, code, first):
@@ -134,7 +135,7 @@ def _title(step, day, tz):
 def _marks(step, slots, tz, most=5):
     """The dates below a graph: the first, the last and some between them, with the same distance."""
     if step == "hour":
-        form = "%H:%M" if len(slots) <= 24 else "%-d %b"
+        form = "%H:%M" if len(slots) <= 24 else "%-d %b" if len(slots) > most * 24 else "%-d %b %H:%M"      # never the same text twice
         text = lambda ts: dt.datetime.fromtimestamp(ts, tz).strftime(form)
     else:
         text = lambda day: day.strftime("%b %Y" if step == "month" else "%-d %b")
@@ -186,23 +187,47 @@ def _facts(code, step, values):
     return {**facts, "text": text}
 
 
-def build(db, code, things, period, today, same=False, together=False, now=None):
-    """`things` are websites, or hosting accounts for the measurements of an account. together: all in one graph, eight at most."""
-    tz, stored = db.tz(), []
+def _days(db, code, things, first, last):
+    """[(thing, {day: ...}, {first day of the month: ...})] between two days, each of them can be None."""
+    read, out = _account if code in ACCOUNT else _site, []
+    low, high = first or dt.date.min, last or dt.date.max
+    for thing in things:
+        days, months = read(db, thing, code, first.isoformat() if first else "")
+        days, months = {dt.date.fromisoformat(d): v for d, v in days.items()}, {dt.date.fromisoformat(f"{x}-01"): v for x, v in months.items()}
+        out.append((thing, {d: v for d, v in days.items() if low <= d <= high}, {d: v for d, v in months.items() if low.replace(day=1) <= d <= high}))
+    return out
+
+
+def _own_hours(db, code, things, first, last, stored):
+    """Values per hour for own dates, or None when the time is too long or its hours are not stored any more."""
+    known = [d for _, days, _ in stored for d in days]
+    if code not in OWN or not known or any(months for _, _, months in stored) or (min(last, max(known)) - min(known)).days >= FINE:
+        return None
+    tz = db.tz()
+    midnight = lambda day: int(dt.datetime.combine(day, dt.time(), tz).timestamp())
+    found = [(thing, _hours(db, thing, code, midnight(min(known)), midnight(last + dt.timedelta(days=1)) - 1), {}) for thing in things]
+    hours = [h for _, values, _ in found for h in values]
+    return found if hours and dt.datetime.fromtimestamp(min(hours), tz).date() <= min(known) else None
+
+
+def build(db, code, things, period, today, same=False, together=False, now=None, dates=(None, None)):
+    """`things` are websites, or hosting accounts for the measurements of an account. together: all in one graph, eight at most.
+    dates: the first and the last day for the period "own"; without one of them there is no limit on that side."""
+    tz, step = db.tz(), None
     result = {"code": code, "label": label(code), "unit": unit(code), "counted": counted(code), "graphs": [], "together": [], "step": "day", "slots": [], "tz": tz}
-    if code in OWN and period in HOURS:
+    if period == "own":
+        first, last = dates
+        stored = _days(db, code, things, first, last)
+        hours = _own_hours(db, code, things, first, min(last or today, today), stored)
+        if hours:
+            stored, step = hours, "hour"
+    elif code in OWN and period in HOURS:
         end = int((now or time.time()) // 3600) * 3600
-        stored = [(thing, _hours(db, thing, code, end - (HOURS[period] - 1) * 3600), {}) for thing in things]
-        step = "hour"
+        stored, step = [(thing, _hours(db, thing, code, end - (HOURS[period] - 1) * 3600, end), {}) for thing in things], "hour"
     else:
         if counted(code):
             today -= dt.timedelta(days=1)       # today is counted tomorrow
-        first = "" if period == "all" else (today - dt.timedelta(days=int(period) - 1)).isoformat()
-        read = _account if code in ACCOUNT else _site
-        for thing in things:
-            days, months = read(db, thing, code, first)
-            stored.append((thing, {dt.date.fromisoformat(d): v for d, v in days.items() if d >= first}, {dt.date.fromisoformat(f"{x}-01"): v for x, v in months.items()}))
-        step = None
+        stored = _days(db, code, things, None if period == "all" else today - dt.timedelta(days=int(period) - 1), None)
     result["empty"] = [t["name"] for t, days, months in stored if not days and not months]
     every = [d for _, days, months in stored for d in (*days, *months)]
     if not every:

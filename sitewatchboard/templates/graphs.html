@@ -5,6 +5,7 @@
 <form method="get" class="filter graph-form">
 <label>Show <select name="what">{% for group, rows in choices %}<optgroup label="{{ group }}">{% for code, label in rows %}<option value="{{ code }}"{{ " selected" if code == r.code }}>{{ label }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
 <label>Time <select name="period">{% for key, label in periods.items() %}<option value="{{ key }}"{{ " selected" if key == kept.period }}>{{ label }}</option>{% endfor %}</select></label>
+<label data-show="period=own">From <input type="date" name="from" value="{{ kept["from"] }}" max="{{ today }}"></label><label data-show="period=own">To <input type="date" name="to" value="{{ kept["to"] }}" max="{{ today }}"></label>
 <label>Draw <select name="together"><option value="">One graph per website</option><option value="1"{{ " selected" if kept.together }}>All in one graph</option></select></label>
 <details class="choose"><summary class="btn">{% if kept.where %}{{ kept.where|length }} chosen{% else %}All websites{% endif %}</summary><div><p class="quiet">Tick what you want to see. Nothing ticked means all.</p>
 {% for key, (name, rows) in groups.items() %}<fieldset><legend>{{ name }}</legend>{% if rows|length > 1 %}<label><input type="checkbox" name="where" value="g{{ key }}"{{ " checked" if "g%d"|format(key) in kept.where }}> <b>All of them</b></label>{% endif %}

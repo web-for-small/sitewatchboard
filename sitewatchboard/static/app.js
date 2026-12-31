@@ -7,7 +7,7 @@
     root.querySelectorAll("[data-show]").forEach(function (part) {
       var rule = part.dataset.show.split("="), inputs = document.querySelectorAll('[name="' + rule[0] + '"]');
       function update() {
-        var chosen = document.querySelector('[name="' + rule[0] + '"]:checked');
+        var chosen = document.querySelector('[name="' + rule[0] + '"]:checked') || document.querySelector('select[name="' + rule[0] + '"]');
         part.hidden = !chosen || chosen.value !== rule[1];
       }
       inputs.forEach(function (i) { i.addEventListener("change", update); });

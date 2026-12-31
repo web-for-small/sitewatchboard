@@ -4,6 +4,13 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.15.0 - 2026-12-31
+
+### Added
+- *Graphs*: choose *Own dates* to draw the time between two days. Leave one of them empty for no limit on that side. Uptime and response time have one value per hour up to 14 days, as long as the hours are stored.
+
+The WordPress plugin and the hosting script stay as they are.
+
 ## 1.14.0 - 2026-12-31
 
 ### Added

@@ -211,3 +211,58 @@ def test_dates_below_a_graph(count):
     for most in (3, 5, 7):
         places = [i for i, _ in graphs._marks("day", slots, None, most)]
         assert places[0] == 0 and places[-1] == count - 1 and len(places) == len(set(places)) <= most and len({b - a for a, b in zip(places, places[1:-1], strict=False)}) <= 1
+
+
+def test_own_dates(db, add, fill):
+    m, day = add(), lambda n: dt.date(2026, 12, n)
+    fill(m, {i: {**folder(100 + i), **logins(i)} for i in range(20)})
+    build = lambda code, *dates: graphs.build(db, code, [m], "own", TODAY, dates=dates)
+    assert build("folder_mb", day(20), day(22))["graphs"][0]["values"] == {day(20): 111, day(21): 110, day(22): 109}
+    # counted on the day after, but the dates mean the day when it happened
+    assert build("logins", day(20), day(22))["graphs"][0]["values"] == {day(20): 10, day(21): 9, day(22): 8}
+    assert build("folder_mb", None, day(13))["slots"] == [day(12), day(13)] and build("folder_mb", day(30), None)["slots"] == [day(30), day(31)]
+    assert len(build("folder_mb", None, None)["slots"]) == 20 and build("folder_mb", dt.date(2025, 1, 1), dt.date(2025, 2, 1))["graphs"] == []
+
+
+def test_own_dates_take_old_months_and_hours(db, add):
+    m, day = add(), lambda n: dt.date(2026, 12, n)
+    db.run("INSERT INTO monthly VALUES (?, '2025-03', 90, 10, 0, 0, 2, 300, 1, 2, '{}')", (m["id"],))
+    build = lambda *dates: graphs.build(db, "uptime", [m], "own", TODAY, dates=dates)
+    r = build(dt.date(2025, 3, 10), dt.date(2025, 3, 20))
+    assert r["step"] == "month" and list(r["graphs"][0]["values"].values()) == [90] and build(dt.date(2025, 4, 1), day(1))["graphs"] == []
+    midnight = lambda n: int(dt.datetime.combine(day(n), dt.time(), db.tz()).timestamp())
+    for n in range(1, 31):
+        db.run("INSERT INTO uptime (monitor_id, day, up_s, down_s) VALUES (?, ?, 100, 0)", (m["id"], day(n).isoformat()))
+        if n > 9:
+            for hour in range(24):
+                db.run("INSERT INTO hourly VALUES (?, ?, 30, 0, 10, 100, 1, 2)", (m["id"], midnight(n) + hour * 3600))
+    r = build(day(20), day(21))
+    assert r["step"] == "hour" and len(r["slots"]) == 48 and r["slots"][0] == midnight(20) and r["slots"][-1] == midnight(22) - 3600
+    assert build(day(10), day(23))["step"] == "hour" and build(day(10), day(24))["step"] == "day"
+    assert build(day(5), day(12))["step"] == "day"          # the hours of the first days are gone
+
+
+def test_own_dates_on_the_page(browser, db, add):
+    m, today = add(), dt.date.fromisoformat(db.day())
+    for ago in range(9):
+        db.run("INSERT INTO daily VALUES (?, ?, ?)", (m["id"], (today - dt.timedelta(days=ago)).isoformat(), json.dumps(folder(50 + ago))))
+    a, b = (today - dt.timedelta(days=5)).isoformat(), (today - dt.timedelta(days=3)).isoformat()
+    for first, last in ((a, b), (b, a)):            # the wrong way round works too
+        address = f"what=folder_mb&period=own&from={first}&to={last}"
+        page = browser.text(f"/graphs?{address}")
+        assert f'name="from" value="{a}"' in page and f'name="to" value="{b}"' in page and f"&amp;from={a}&amp;to={b}" in page
+        assert [r.split(",")[0] for r in browser.text(f"/graphs.csv?{address}").splitlines()[1:]] == [a, (today - dt.timedelta(days=4)).isoformat(), b]
+    assert len(browser.text("/graphs.csv?what=folder_mb&period=own&from=nonsense").splitlines()) == 10
+    assert len(browser.text(f"/graphs.csv?what=folder_mb&period=7&from={a}&to={b}").splitlines()) == 8        # dates only count for "Own dates"
+    db.run("INSERT INTO uptime (monitor_id, day, up_s, down_s) VALUES (?, ?, 100, 0)", (m["id"], db.day()))
+    for edge in ("0001-01-01", "9999-12-31"):
+        for code in ("folder_mb", "uptime", "logins"):
+            assert browser.get(f"/graphs?what={code}&period=own&from={edge}&to={edge}").status_code == 200
+            assert browser.get(f"/graphs?what={code}&period=own&to={edge}").status_code == 200
+
+
+@pytest.mark.parametrize("hours", [1, 20, 24, 25, 48, 72, 100, 168, 336])
+def test_hours_below_a_graph_are_all_different(hours):
+    for most in (3, 5, 7):
+        texts = [text for _, text in graphs._marks("hour", [1798675200 + i * 3600 for i in range(hours)], dt.UTC, most)]
+        assert len(texts) == len(set(texts)), texts
