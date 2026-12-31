@@ -481,6 +481,9 @@ class Engine:
             before, rule_list = json.loads(c["problems"]), rules.load(self.db)
             found = rules.evaluate(rule_list, None, data, None, before, time.time())
             con.execute("UPDATE connections SET last_day=?, last_data=?, problems=? WHERE id=?", (self.db.day(), json.dumps({**data, "checked": time.time()}), json.dumps(found), connection_id))
+            figures = {k: v for k, v in data.items() if isinstance(v, (int, float))}
+            if figures and "error" not in data:
+                con.execute("INSERT INTO account_daily VALUES (?, ?, ?) ON CONFLICT (connection_id, day) DO UPDATE SET data=excluded.data", (connection_id, self.db.day(), json.dumps(figures)))
             acks.keep(con, f"c{connection_id}", {f"alert:{p[0]}" for p in found}, ("alert",))
             if tell:
                 self._tell(con, {"id": 0, "name": c["name"], "url": ""}, rule_list, before, found, acks.active(c), True)

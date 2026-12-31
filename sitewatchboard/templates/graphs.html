@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Graphs{% endblock %}
+{% block content %}
+<h2 class="big">Graphs</h2>
+<form method="get" class="filter graph-form">
+<label>Show <select name="what">{% for group, rows in choices %}<optgroup label="{{ group }}">{% for code, label in rows %}<option value="{{ code }}"{{ " selected" if code == r.code }}>{{ label }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+<label>Time <select name="period">{% for key, label in periods.items() %}<option value="{{ key }}"{{ " selected" if key == kept.period }}>{{ label }}</option>{% endfor %}</select></label>
+<label>Websites <select name="where"><option value="">All websites</option>{% for key, (name, rows) in groups.items() %}<optgroup label="{{ name }}"><option value="g{{ key }}"{{ " selected" if kept.where == "g%d"|format(key) }}>Everything in {{ name }}</option>{% for m in rows %}<option value="m{{ m.id }}"{{ " selected" if kept.where == "m%d"|format(m.id) }}>{{ m.name }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+<label><input type="checkbox" name="same" value="1"{{ " checked" if kept.same }}> Same scale</label>
+<button class="btn primary">Draw</button>{% if r.graphs %}<a class="btn" href="{{ url_for('graph_csv', **kept) }}">Download CSV</a>{% endif %}</form>
+{% if r.graphs %}
+<h2>{{ r.label }}{% if r.unit %} in {{ r.unit }}{% endif %}</h2>
+<p class="quiet">{{ steps[r.step] }}{% if r.counted and r.step == "day" %} A day is counted on the next morning, so today is missing.{% elif not r.counted %} The scale does not start at zero, so small changes can be seen.{% endif %}</p>
+<div class="graphs">{% for g in r.graphs %}<figure><figcaption><b>{{ g.name }}</b><span>{{ g.text }}</span></figcaption>{{ g.svg }}</figure>{% endfor %}</div>
+<h2>Numbers</h2>{% set percent = "%" if r.unit == "%" else "" %}
+<div class="scroll"><table class="inc data"><tr><th>Name</th>{% if r.counted %}<th>Average a day</th><th>Lowest</th><th>Highest</th><th>Last</th>{% else %}<th>First</th><th>Last</th><th>Change</th><th>Average</th><th>Lowest</th><th>Highest</th>{% endif %}</tr>
+{% for g in r.graphs %}<tr><td>{{ g.name }}</td>{% if r.counted %}<td>{{ show(g.mean, percent) }}</td><td>{{ show(g.low, percent) }}</td><td>{{ show(g.high, percent) }}</td><td>{{ show(g.last, percent) }}</td>{% else %}<td>{{ show(g.first, percent) }}</td><td>{{ show(g.last, percent) }}</td><td>{{ show(g.change, percent, True) }}</td><td>{{ show(g.mean, percent) }}</td><td>{{ show(g.low, percent) }}</td><td>{{ show(g.high, percent) }}</td>{% endif %}</tr>{% endfor %}</table></div>
+{% if r.empty %}<p class="quiet">Nothing stored for: {{ r.empty|join(", ") }}.</p>{% endif %}
+{% else %}<p class="quiet">Nothing stored for this choice yet. Some measurements need the WordPress plugin or a hosting account.</p>{% endif %}
+{% endblock %}

@@ -123,6 +123,11 @@ MIGRATIONS = [
     """
     CREATE TABLE usage (ts INTEGER PRIMARY KEY, cpu REAL, own_cpu REAL, memory REAL, own_memory REAL, disk REAL, size REAL);
     """,
+    # 10: the figures of a hosting account of every day, for the graphs. One short row a day, so they are kept for good
+    """
+    CREATE TABLE account_daily (connection_id INTEGER NOT NULL REFERENCES connections(id) ON DELETE CASCADE, day TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (connection_id, day)) WITHOUT ROWID;
+    INSERT INTO account_daily SELECT id, last_day, last_data FROM connections WHERE last_day IS NOT NULL AND last_data IS NOT NULL AND json_extract(last_data, '$.error') IS NULL;
+    """,
 ]
 
 DEFAULTS = {

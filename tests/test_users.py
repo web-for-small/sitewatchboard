@@ -59,6 +59,18 @@ def test_owner_sees_only_their_own_sites(app, browser, person, world, db):
     assert b.get(f"/monitors/{world['mine']}").status_code == 404 and "Mine-site" not in b.text("/")
 
 
+def test_graphs_show_only_what_a_person_may_see(browser, person, world, db):
+    for key in ("mine", "other"):
+        db.run("INSERT INTO daily VALUES (?, ?, ?)", (world[key], db.day(), '{"log": {"auth": {"login_posts": 4}}}'))
+    b = person(monitor=[world["mine"]])
+    for path in ("/graphs?what=logins&period=all", "/graphs.csv?what=logins&period=all"):
+        page = b.text(path)
+        assert "Mine-site" in page and "Other-" not in page and "Hosting account" not in page
+        assert "Other-site" in browser.text(path)
+    for hidden in (f"where=m{world['other']}", "where=g1", "what=disk_gb"):
+        assert b.get(f"/graphs?{hidden}").status_code == 404
+
+
 def test_every_other_page_is_closed_for_limited_people(app, person, world):
     """Walks through all addresses the app knows, so a page added later is covered as well."""
     b = person(scope="all", may=["check", "pause", "edit"])

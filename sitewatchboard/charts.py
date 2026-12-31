@@ -27,16 +27,16 @@ def nice_max(v):
     return 10 * exp
 
 
-def _frame(w, h, pad, ymax, unit, ticks=2):
+def _frame(w, h, pad, ymax, unit, ticks=2, ymin=0):
     """Recessive grid: baseline + `ticks` horizontal lines with labels on the left."""
     l, r, t, b = pad
     out = []
     for i in range(ticks + 1):
-        v = ymax * i / ticks
+        v = ymin + (ymax - ymin) * i / ticks
         y = t + (h - t - b) * (1 - i / ticks)
         out.append(f'<line x1="{l}" x2="{w - r}" y1="{y:.1f}" y2="{y:.1f}" stroke="{GRID}" stroke-width="1"/>')
-        if i:
-            out.append(f'<text x="{l - 4}" y="{y + 3.5:.1f}" text-anchor="end" font-size="10" fill="{INK2}">{v:g}{unit}</text>')
+        if i or ymin:
+            out.append(f'<text x="{l - 4}" y="{y + 3.5:.1f}" text-anchor="end" font-size="10" fill="{INK2}">{round(v, 4):.6g}{unit}</text>')
     return out
 
 
@@ -46,12 +46,12 @@ def empty(w, h, msg):
             f'<text x="{w / 2}" y="{h / 2 + 4}" text-anchor="middle" font-size="11" fill="{INK2}">{E(msg)}</text></svg>')
 
 
-def line(points, w=300, h=90, ymax=None, unit="", label="", xlabels=None, refs=(), fails=(), band=None, ymin=0, pad=(34, 6, 8, 16)):
+def line(points, w=300, h=90, ymax=None, unit="", label="", xlabels=None, refs=(), fails=(), band=None, ymin=0, pad=(34, 6, 8, 16), few=2):
     """points: [(x_index, value or None, tooltip)] on a fixed x grid of len(points).
     refs: [(value, color, text)] threshold lines. fails: x indexes to mark red at the baseline.
     band: [(lo, hi)] per point (light band behind the line)."""
     vals = [p[1] for p in points if p[1] is not None]
-    if len(vals) < 2:
+    if len(vals) < few:
         return empty(w, h, "Collecting data")
     l, r, t, b = pad
     ymax = ymax or nice_max(max(vals + [rv for rv, _, _ in refs]) * 1.1)
@@ -59,7 +59,7 @@ def line(points, w=300, h=90, ymax=None, unit="", label="", xlabels=None, refs=(
     X = lambda i: l + (w - l - r) * (i / (n - 1) if n > 1 else 0.5)
     Y = lambda v: t + (h - t - b) * (1 - (min(max(v, ymin), ymax) - ymin) / (ymax - ymin))
     out = [f'<svg class="ch" viewBox="0 0 {w} {h}" width="100%" role="img" aria-label="{E(label)}">']
-    out += _frame(w, h, pad, ymax, unit)
+    out += _frame(w, h, pad, ymax, unit, ymin=ymin)
     for rv, col, txt in refs:
         y = Y(rv)
         out.append(f'<line x1="{l}" x2="{w - r}" y1="{y:.1f}" y2="{y:.1f}" stroke="{col}" stroke-width="1" stroke-dasharray="3 3"/>'
@@ -110,17 +110,17 @@ def both(points, wide, **options):
     return Markup(f'<div class="big-screen">{line(points, w=wide[0], h=wide[1], **options)}</div><div class="phone">{line(points, w=330, h=130, **options)}</div>')
 
 
-def bars(items, w=300, h=90, ymax=None, unit="", label="", xlabels=None, refs=(), color_fn=None, pad=(34, 6, 8, 16)):
+def bars(items, w=300, h=90, ymax=None, unit="", label="", xlabels=None, refs=(), color_fn=None, pad=(34, 6, 8, 16), few=2):
     """items: [(value or None, tooltip)] one bar per slot, rounded top, 2px gap between bars."""
     items = [(it[0], it[1], it[2] if len(it) > 2 else None) for it in items]
     vals = [v for v, _, _ in items if v is not None]
-    if len(vals) < 2:
+    if len(vals) < few:
         return empty(w, h, "Collecting data")
     l, r, t, b = pad
     ymax = ymax or nice_max(max(vals) * 1.1)
     n = len(items)
     slot = (w - l - r) / n
-    bw = max(slot - 2, 1)
+    bw = min(max(slot - 2, 1), 24)          # a few days do not become thick blocks
     Y = lambda v: t + (h - t - b) * (1 - min(v, ymax) / ymax)
     out = [f'<svg class="ch" viewBox="0 0 {w} {h}" width="100%" role="img" aria-label="{E(label)}">']
     out += _frame(w, h, pad, ymax, unit)
@@ -128,7 +128,7 @@ def bars(items, w=300, h=90, ymax=None, unit="", label="", xlabels=None, refs=()
         y = Y(rv)
         out.append(f'<line x1="{l}" x2="{w - r}" y1="{y:.1f}" y2="{y:.1f}" stroke="{col}" stroke-width="1" stroke-dasharray="3 3"/>')
     for i, (v, tip, own) in enumerate(items):
-        x = l + i * slot + 1
+        x = l + i * slot + (slot - bw) / 2
         if v is not None and v > 0:
             y = Y(v)
             hh = h - b - y
@@ -137,7 +137,7 @@ def bars(items, w=300, h=90, ymax=None, unit="", label="", xlabels=None, refs=()
             out.append(f'<path d="M{x:.1f},{h - b} V{y + rr:.1f} Q{x:.1f},{y:.1f} {x + rr:.1f},{y:.1f} H{x + bw - rr:.1f} '
                        f'Q{x + bw:.1f},{y:.1f} {x + bw:.1f},{y + rr:.1f} V{h - b} Z" fill="{col}"/>')
         if tip:
-            out.append(f'<rect x="{x - 1:.1f}" y="{t}" width="{slot:.1f}" height="{h - t - b}" fill="transparent"><title>{E(tip)}</title></rect>')
+            out.append(f'<rect x="{l + i * slot:.1f}" y="{t}" width="{slot:.1f}" height="{h - t - b}" fill="transparent"><title>{E(tip)}</title></rect>')
     if xlabels:
         for i, txt in xlabels:
             cx = l + i * slot + slot / 2

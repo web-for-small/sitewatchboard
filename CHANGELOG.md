@@ -4,6 +4,17 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.13.0 - 2026-12-31
+
+### Added
+- *Graphs* in the menu: choose a measurement, for example login attempts, the size of the website folder or PHP errors, then the websites and the time. There is one graph per website, with the same scale for all if you want to compare them, a table with the numbers, and a CSV file. Long times are drawn as averages per week or month.
+- The disk space and the number of files of a hosting account are now stored every day, so there is a graph for them too. It starts with the day of this update.
+
+### Fixed
+- The scale beside the uptime graph showed wrong numbers: the line in the middle was labelled 50%, but it stands for 97.5%.
+
+The database changes with this update. A copy of it is made first. The WordPress plugin and the hosting script stay as they are.
+
 ## 1.12.0 - 2026-12-30
 
 ### Added
