@@ -289,17 +289,19 @@ def create_app(db, engine, setup_code=None):
         name = re.sub(r"[^A-Za-z0-9.-]+", "-", name).strip("-.") or "data"
         return Response(lines(), mimetype="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
 
+    def day(key):
+        """A date from the address, or None."""
+        try:
+            return dt.date.fromisoformat(request.args.get(key, "")) if request.args.get(key) else None
+        except ValueError:
+            return None
+
     def table(monitor_id):
         m, a = find(monitor_id), request.args
         view = a.get("view", "checks")
         if view not in history.VIEWS or (view == "health" and m["kind"] != "site"):
             abort(404)
 
-        def day(key):
-            try:
-                return dt.date.fromisoformat(a.get(key, "")) if a.get(key) else None
-            except ValueError:
-                return None
         return m, history.Table(db, m, view, day("from"), day("to"), bool(a.get("failed")))
 
     @app.get("/monitors/<int:monitor_id>/data")
@@ -342,12 +344,15 @@ def create_app(db, engine, setup_code=None):
         picked = {m["id"] for x in chosen for m in wanted[x]}
         things = db.all("SELECT * FROM connections ORDER BY name COLLATE NOCASE") if code in graphs.ACCOUNT else [m for m in sites if not chosen or m["id"] in picked]
         ways = {k: "1" for k in ("same", "together") if a.get(k) == "1"}
-        return graphs.build(db, code, things, period, dt.date.fromisoformat(db.day()), **{k: True for k in ways}), groups, {"what": code, "period": period, "where": chosen, **ways}
+        dates = [day("from"), day("to")] if period == "own" else [None, None]
+        if all(dates):
+            dates.sort()
+        return graphs.build(db, code, things, period, dt.date.fromisoformat(db.day()), **{k: True for k in ways}, dates=tuple(dates)), groups, {"what": code, "period": period, "where": chosen, **ways, **{k: d.isoformat() for k, d in zip(("from", "to"), dates, strict=True) if d}}
 
     @app.get("/graphs")
     def graph_page():
         result, groups, kept = graph()
-        return render_template("graphs.html", r=result, groups=groups, kept=kept, choices=graphs.choices(g.user.admin), periods=graphs.PERIODS, steps=graphs.STEPS, show=graphs.show)
+        return render_template("graphs.html", r=result, groups=groups, kept=kept, choices=graphs.choices(g.user.admin), periods=graphs.PERIODS, steps=graphs.STEPS, show=graphs.show, today=db.day())
 
     @app.get("/graphs.csv")
     def graph_csv():
