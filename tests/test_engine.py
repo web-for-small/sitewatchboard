@@ -287,13 +287,13 @@ def test_a_hanging_check_does_not_count_against_the_limit():
 
 def test_what_does_not_work_waits_in_its_own_queue(db, add, tmp_path):
     engine, seen = Engine(db, str(tmp_path)), []
-    engine._submit = lambda pool, busy, key, *_: seen.append((key, "again" if pool is engine.again else "checks"))
+    engine._submit = lambda pool, busy, key, *_: seen.append((key, {engine.again: "again", engine.checks: "checks", engine.parts: "files"}[pool]))
     good, bad, page = add(), add(url="https://bad.example"), add(url="https://page.example")
     db.run("UPDATE monitors SET status='up'")
     db.run("UPDATE monitors SET status='down' WHERE id=?", (bad["id"],))
     db.run("UPDATE monitors SET pages='[{\"url\": \"https://page.example/a\", \"text\": \"\"}]' WHERE id=?", (page["id"],))
     engine._checks(time.time())
-    assert sorted(seen) == [(("pages", page["id"]), "again"), (("up", good["id"]), "checks"), (("up", bad["id"]), "again"), (("up", page["id"]), "checks")]
+    assert sorted(seen) == [(("files", good["id"]), "files"), (("files", page["id"]), "files"), (("pages", page["id"]), "again"), (("up", good["id"]), "checks"), (("up", bad["id"]), "again"), (("up", page["id"]), "checks")]
     engine.stop()
 
 

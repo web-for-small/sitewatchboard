@@ -4,6 +4,13 @@ SiteWatchBoard is in beta. It works and is tested, but it is young: keep a backu
 
 Every change gets a new version number. The first number changes when an update needs something from you, the second for new functions, the third for corrections.
 
+## 1.16.0 - 2027-01-01
+
+### Added
+- *Missing style and script files*: every 15 minutes the homepage and the important pages are read, and the style and script files they need from the same website are loaded. When one fails twice, 5 minutes apart, there is a warning (*Style or script files are missing* under *Alerts*), and a message when all of them load again. Until now only the weekly check for broken links noticed this, as information. It can be switched off under *Settings > Choose measurements* or for one website.
+
+The WordPress plugin and the hosting script stay as they are.
+
 ## 1.15.0 - 2026-12-31
 
 ### Added

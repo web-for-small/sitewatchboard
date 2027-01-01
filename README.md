@@ -132,6 +132,8 @@ Do you update a server, or does your hosting work every Sunday night? Add the ti
 
 **Broken links** need no setup. The check opens at most 100 pages and 1,000 links per website, slowly, one after the other on your own website. It never logs in, puts nothing into a shopping cart and sends no forms. A link counts as broken when it failed on two different days. Some websites, such as LinkedIn, refuse every program: these links are listed as *could not be checked*.
 
+**Missing style and script files** need no setup either. Every 15 minutes the check reads the homepage and the important pages and loads the style and script files they need from your own website. A page without them still answers, but it looks broken or its menu and forms do not work. This happens, for example, when a caching plugin deletes its files but keeps the pages. You get a warning when a file fails twice, 5 minutes apart. Files from other websites are left to the check for broken links.
+
 **Important pages** and the **page with the contact form** are under *More options* when you edit a website.
 
 **The test email** shows whether messages from a contact form can reach you. It needs the WordPress plugin, version 1.2.0 or newer, and a mailbox that SiteWatchBoard can read (IMAP with SSL). Make a new mailbox only for this, at another provider than your hosting, and enter it under *Settings > Test mailbox*. Then switch on *Send a test email once a week* for the website. The email is sent the same way as all emails of WordPress, but the form itself is not filled in.

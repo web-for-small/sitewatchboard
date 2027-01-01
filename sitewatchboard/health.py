@@ -486,6 +486,7 @@ MEASURES = {
     "mails": ("Emails that could not be sent", "Errors and traffic", ("wp.mails_failed",)),
     "errors_shown": ("PHP errors visible to visitors", "Errors and traffic", ("wp.errors_shown",)),
     "links": ("Broken links", "Links and forms", ("links",)),
+    "page_files": ("Missing style and script files", "Links and forms", ()),     # never in the daily record
     "form": ("Contact form and test email", "Links and forms", ("form", "mail_test")),
 }
 

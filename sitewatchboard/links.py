@@ -16,6 +16,7 @@ PAGE_BYTES, FILE_BYTES = 1_500_000, 4000        # of a file only the beginning i
 SOURCES, STORED = 5, 200                        # pages remembered per link, links remembered per website
 REFUSALS = 3                                    # after so many a server is left alone
 DAYS = 2                                        # different days a link must fail on
+PARTS, PARTS_SECONDS = 60, 120                  # style and script files of one website, and the time for all of them
 # addresses that do something when they are opened, or that only make sense in a browser
 ACTIONS = re.compile(r"log-?out|sign-?out|wp-login|/wp-admin|/xmlrpc|add-to-cart|remove_item|unsubscribe|delete|/cdn-cgi/|/feed/?$", re.I)
 PLAIN = {"p", "page_id", "cat", "tag", "paged", "page", "lang", "post_type", "product", "id"}      # parts after the ? that only choose a page
@@ -29,7 +30,7 @@ class Page(HTMLParser):
 
     def __init__(self, url, text):
         super().__init__()
-        self.base, self.links, self.form, self._fields = url, {}, False, None
+        self.base, self.links, self.parts, self.form, self._fields = url, {}, [], False, None
         try:
             self.feed(text)
             self.close()
@@ -43,9 +44,11 @@ class Page(HTMLParser):
         elif tag in ("a", "area") and "sponsored" not in a.get("rel", "").lower().split():      # a visit there could count as a paid click
             self._add(a.get("href"), False)
         elif tag in ("img", "script", "iframe"):
-            self._add(a.get("src"), True)
-        elif tag == "link" and {"stylesheet", "icon"} & set(a.get("rel", "").lower().split()):
-            self._add(a.get("href"), True)
+            # LiteSpeed Cache loads delayed scripts from data-src
+            delayed = tag == "script" and a.get("type", "").lower() == "litespeed/javascript"
+            self._add(a.get("src") or (a.get("data-src") if delayed else ""), True, tag == "script")
+        elif tag == "link" and (rel := {"stylesheet", "icon"} & set(a.get("rel", "").lower().split())):
+            self._add(a.get("href"), True, "stylesheet" in rel)
         elif tag == "form":
             self._fields = 0
         elif self._fields is not None and tag in ("textarea", "input"):
@@ -65,13 +68,15 @@ class Page(HTMLParser):
         except ValueError:
             return address.strip()
 
-    def _add(self, address, file):
+    def _add(self, address, file, part=False):
         address = (address or "").strip()
         if not address or address[0] == "#" or re.match(r"(?!https?:)[a-z][a-z0-9+.-]*:", address, re.I):
             return          # an anchor, or mailto:, tel:, data: and so on
         address = self._join(address)
         if len(address) <= 2000:
             self.links.setdefault(address, file)
+            if part and address not in self.parts:
+                self.parts.append(address)
 
 
 def has_form(url):
@@ -83,6 +88,52 @@ def has_form(url):
     if r.status >= 400:
         return None, f"HTTP {r.status}"
     return Page(r.url, r.text()).form, ""
+
+
+def files(pages, old, stop=None):
+    """The style and script files these pages need, only those on the same website: {"files": how many, "bad": {file: {"why", "page"}}}.
+    `old`: files that failed before. They stay when nothing new is known about them. None when no page opened."""
+    public, end = _public(pages[0]), time.monotonic() + PARTS_SECONDS
+    needed, opened, bad, looked = {}, set(), {}, set()
+
+    def load(url, most):
+        # a page must never lead this monitor into its own private network
+        with net.public_only(public):
+            return net.fetch(url, timeout=20, max_bytes=most)
+    for page in pages:
+        if time.monotonic() > end or (stop and stop.is_set()):
+            break
+        try:
+            r = load(page, PAGE_BYTES)
+        except net.NetError:
+            continue            # other checks tell about pages that do not open
+        if r.status >= 400 or _site(r.url) != _site(page):
+            continue
+        opened.add(page)
+        for file in Page(r.url, r.text()).parts:
+            if _site(file) == _site(page):
+                needed.setdefault(file, page)
+    if not opened:
+        return None
+    for file, page in list(needed.items())[:PARTS]:
+        if time.monotonic() > end or (stop and stop.is_set()):
+            break
+        status, error = 0, ""
+        try:
+            status = load(file, FILE_BYTES).status
+        except net.NetError as e:
+            error = str(e)
+        looked.add(file)
+        if judge(status, error, True) == "bad":
+            bad[file] = {"why": error or f"HTTP {status}", "page": page}
+    for file, b in old.items():
+        if file not in looked and b["page"] in pages and (file in needed or b["page"] not in opened):
+            bad[file] = b
+    return {"files": len(needed), "bad": bad}
+
+
+def missing(bad):
+    return f"{len(bad)} style or script file{'s do' if len(bad) != 1 else ' does'} not load, so pages can look broken or not work"
 
 
 def _site(url):

@@ -18,7 +18,7 @@ def test_the_list_is_sound():
     codes = [a.code for a in rules.ALERTS]
     assert len(codes) == len(set(codes)) and {a.severity for a in rules.ALERTS} == set(rules.SEVERITIES)
     for a in rules.ALERTS:
-        assert a.metric in rules.METRICS if a.metric else a.event or a.code.startswith("down") or a.code in ("page", "report"), a.code
+        assert a.metric in rules.METRICS if a.metric else a.event or a.code.startswith("down") or a.code in ("page", "page-files", "report"), a.code
         assert not a.metric or (a.op in rules.OPS and a.limit is not None and a.text and rules.METRICS[a.metric].where == a.where), a.code
 
 
