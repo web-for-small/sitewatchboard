@@ -17,6 +17,8 @@ from .usage import WINDOW_S, Usage
 RETRY_S = 30                    # after a failed check, and until the website or server works again, it is checked this often
 PRIORITY = {"critical": 5, "warning": 4, "info": 2}
 PAGES_S = 900                   # important pages of a website are opened this often
+FILES_S, FILES_AGAIN_S = 900, 300       # its style and script files, and again after this time when one is missing
+FILES_FAILS = 2                 # so many times in a row before this is an alert
 MAIL_WAIT = 3600                # a test email that is not there after this time is lost
 
 
@@ -93,10 +95,11 @@ class Engine:
         self.rooms = {self.checks: Room(10), self.again: Room(10)}
         self.slow = ThreadPoolExecutor(3, "daily")
         self.walker = ThreadPoolExecutor(1, "links")        # one website at a time
+        self.parts = ThreadPoolExecutor(4, "files")
         # limited users have their own pool, so their addresses cannot hold up the administrators
         self.senders = {"admin": ThreadPoolExecutor(4, "send"), "user": ThreadPoolExecutor(8, "send-user")}
         self.running, self.running_daily, self.sending, self.hold = set(), set(), set(), {}
-        self.forced, self.next_pages = set(), {}
+        self.forced, self.next_pages, self.next_files = set(), {}, {}
         self.guard = threading.Lock()
         self.offline = False
         self.last_tick = 0.0
@@ -121,6 +124,7 @@ class Engine:
         self.again.shutdown(wait=False, cancel_futures=True)
         self.slow.shutdown(wait=False, cancel_futures=True)
         self.walker.shutdown(wait=False, cancel_futures=True)
+        self.parts.shutdown(wait=False, cancel_futures=True)
         for pool in self.senders.values():
             pool.shutdown(wait=False, cancel_futures=True)
 
@@ -181,6 +185,9 @@ class Engine:
             if m["pages"] != "[]" and m["status"] == "up" and now >= self.next_pages.get(m["id"], 0):
                 self.next_pages[m["id"]] = now + PAGES_S
                 self._submit(self.again, self.running, ("pages", m["id"]), self.run_pages, m["id"])
+            if m["kind"] == "site" and m["status"] == "up" and now >= max(self.next_files.get(m["id"], 0), self.hold.get(("files", m["id"]), 0)) and "page_files" not in health.skipped(self.db, m):
+                self.next_files[m["id"]] = now + FILES_S
+                self._submit(self.parts, self.running, ("files", m["id"]), self.run_files, m["id"])
 
     def _usage(self, now):
         self.usage.sample()
@@ -408,6 +415,7 @@ class Engine:
     def check_now(self, monitor_id):
         self.hold.pop(("up", monitor_id), None)
         self.next_pages.pop(monitor_id, None)
+        self.next_files.pop(monitor_id, None)
         m = self.db.one("SELECT kind FROM monitors WHERE id=? AND state='active'", (monitor_id,))
         if m and m["kind"] != "push":
             self._submit(self.checks, self.running, ("up", monitor_id), self.run_check, monitor_id)
@@ -597,6 +605,37 @@ class Engine:
             acks.keep(con, f"m{monitor_id}", {f"page:{u}" for u, s in new.items() if s["told"]}, ("page",))
         if any(s["fails"] and not s["told"] for s in new.values()):
             self.next_pages[monitor_id] = now + RETRY_S
+
+    def run_files(self, monitor_id):
+        """The style and script files of the homepage and the important pages. Without them a page answers, but looks broken."""
+        m = self.db.one("SELECT * FROM monitors WHERE id=? AND state='active'", (monitor_id,))
+        if not m:
+            return
+        old = self.result(monitor_id, "files")[0] or {}
+        found = links.files([m["url"]] + [p["url"] for p in json.loads(m["pages"])], old.get("bad", {}), self.stopping)
+        if found is None or (found["bad"] and not self.online()):
+            return
+        now, hours, bad = time.time(), self.db.get("reminder_hours"), found["bad"]
+        with self.db.write() as con:
+            fresh = con.execute("SELECT * FROM monitors WHERE id=? AND state='active'", (monitor_id,)).fetchone()
+            if not fresh or (fresh["url"], fresh["pages"]) != (m["url"], m["pages"]) or self.stopping.is_set():
+                return
+            state = {"fails": 0, "since": now, "told": 0, **old, **found, "at": now}
+            if not bad:
+                if state["told"]:
+                    self.alert(con, "up", fresh, f"FILES BACK: {fresh['name']}", f"All style and script files load again after {duration(now - state['since'])}", 3, "page-files")
+                state.update(fails=0, told=0)
+            elif not maintenance.current(self.db, fresh, now):
+                state.update(fails=state["fails"] + 1, since=state["since"] if state["fails"] else now)
+                again = state["told"] and hours and now - state["told"] >= hours * 3600 and "files" not in acks.active(fresh, now)
+                if again or (state["fails"] >= FILES_FAILS and not state["told"]):
+                    lines = [f"- {file}: {b['why']}\n  on {b['page']}" for file, b in list(bad.items())[:5]] + [f"- and {len(bad) - 5} more"] * (len(bad) > 5)
+                    self.alert(con, "health", fresh, f"FILES {'STILL ' if again else ''}MISSING: {fresh['name']}", "\n".join([links.missing(bad), *lines]), 4, "page-files")
+                    state["told"] = now
+            self._store(con, monitor_id, "files", state)
+            acks.keep(con, f"m{monitor_id}", {"files"} if state["told"] else set(), ("files",))
+        if state["fails"] and not state["told"]:
+            self.next_files[monitor_id] = now + FILES_AGAIN_S
 
     def _mail_tests(self, now):
         if not self.db.get("mailbox"):

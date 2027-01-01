@@ -254,7 +254,7 @@ def create_app(db, engine, setup_code=None):
             chart = board.charts(m, board.uptime(m["id"]), points, band, failed, labels, [])
         recent = [{"when": board.local(r["ts"], "%a %-d %b %H:%M:%S"), "ok": r["ok"], "ms": r["ms"], "msg": r["msg"]} for r in db.all("SELECT * FROM checks WHERE monitor_id=? ORDER BY ts DESC LIMIT 20", (m["id"],))]
         site = m["kind"] == "site" and m["state"] != "archived"
-        more = {"walk": board.walk(m), "pages": board.pages(m), "links_on": "links" not in health.skipped(db, m), "walking": engine.working_on(m["id"], "links"),
+        more = {"walk": board.walk(m), "pages": board.pages(m), "files": board.files(m), "links_on": "links" not in health.skipped(db, m), "walking": engine.working_on(m["id"], "links"),
                 "mail_on": m["mail_test"] and db.get("mailbox") and "form" not in health.skipped(db, m)} if site else {}
         return render_template("monitor.html", s=view, m=m, charts=chart, recent=recent, outages=board.outages(400, m["id"], 50), **more,
                                report=(db.get("public_url") or request.host_url.rstrip("/")) + f"/api/push/{m['token']}" if m["kind"] == "push" and g.user.admin else None)

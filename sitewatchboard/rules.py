@@ -188,6 +188,7 @@ ALERTS = [
     Alert("down-port", "Server port does not answer", "critical", "Availability", where="port"),
     Alert("down-job", "Backup or job failed or is silent", "critical", "Availability", where="job"),
     Alert("page", "Important page does not work", "critical", "Availability"),
+    Alert("page-files", "Style or script files are missing", "warning", "Availability"),
     Alert("unreachable", "Daily check could not open the homepage", "critical", "Availability", event=lambda now, before: (e := get(now, "http", "error")) and f"Not reachable: {e}"),
     Alert("uptime", "Low uptime", "warning", "Availability", "uptime_24h", "below", 99, "Uptime was {n}% in the last 24 hours"),
     Alert("uptime-low", "Uptime not perfect", "info", "Availability", "uptime_24h", "below", 99.9, "Uptime was {n}% in the last 24 hours"),

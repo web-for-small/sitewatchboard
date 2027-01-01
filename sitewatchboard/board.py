@@ -126,6 +126,18 @@ class Board:
         return [{"target": f"m{m['id']}", "code": f"page:{p['url']}", "live": True, "seen": self.seen(seen.get(f"page:{p['url']}")), "rank": 0, "kind": "Page down", "css": CSS[rule.severity], "text": f"{p['url']}: {p['msg']}",
                  "due": f"for {duration(self.now - p['since'])}", "due_css": "now"} for p in self.pages(m) if p["told"] and rule]
 
+    def files(self, m):
+        """The last look at the style and script files, or None."""
+        return None if "page_files" in skipped(self.db, m) else self.result(m, "files")
+
+    def files_missing(self, m):
+        """The message about style and script files that do not load."""
+        rule, found = rules.live_rule(self.rules, m, "page-files"), self.files(m)
+        if not rule or not found or not found["told"]:
+            return []
+        return [{"target": f"m{m['id']}", "code": "files", "seen": self.seen(acks.active(m, self.now).get("files")), "rank": rules.RANK[rule.severity] + 1, "kind": rules.SEVERITIES[rule.severity], "css": CSS[rule.severity],
+                 "text": links.missing(found["bad"]), "due": f"for {duration(self.now - found['since'])}", "due_css": "", "days": acks.DAYS_INFO if rule.severity == "info" else acks.DAYS}]
+
     def open_alerts(self, target, row):
         """The open alerts of a website or hosting account, ready to show."""
         seen = acks.active(row, self.now)
@@ -148,7 +160,7 @@ class Board:
         history = self.daily(m, 30 if detail else 1)
         rec = history[0][1] if history else None
         alerts, paused = self.open_alerts(f"m{m['id']}", m), m["state"] != "active"
-        alerts = ([] if paused else self.pages_down(m)) + alerts
+        alerts = ([] if paused else self.pages_down(m) + self.files_missing(m)) + alerts
         rest = None if paused or m["status"] == "down" else maintenance.current(self.db, m, self.now)
         days = self.uptime(m["id"])
         pct = self.percent(days)
@@ -165,7 +177,7 @@ class Board:
                 view["attention"].append({"target": f"m{m['id']}", "code": "down", "seen": self.seen(acks.active(m, self.now).get("down")), **self.down(m)})
             view["attention"] += alerts
         if detail:
-            view["boxes"], view["charts"] = self.boxes(rec, self.pages(m)), self.charts(m, days, *self.last24(m["id"]), history)
+            view["boxes"], view["charts"] = self.boxes(rec, self.pages(m), self.files(m)), self.charts(m, days, *self.last24(m["id"]), history)
             view["history"] = [(day, r, rules.php_errors(r, None)) for day, r in history[:14]]
         return view
 
@@ -221,7 +233,7 @@ class Board:
         rows = [{"url": u, "why": b["why"], "pages": b["pages"], "since": f"{dt.date.fromisoformat(b['first']):%-d %b}", "sure": b["days"] >= links.DAYS} for u, b in data["bad"].items()]
         return {**links.summary(data), "when": self.local(data["full"]), "rows": sorted(rows, key=lambda r: (not r["sure"], r["url"])), "open": [{"url": u, "why": why, "page": page} for u, why, page in data["unsure"]]}
 
-    def boxes(self, rec, pages=()):
+    def boxes(self, rec, pages=(), files=None):
         if not rec:
             return []
         out, wp, log, web = [], rec.get("wp") or {}, rec.get("log") or {}, rec.get("http") or {}
@@ -287,6 +299,8 @@ class Board:
         if pages:
             failing = sum(p["ok"] is False for p in pages)
             rows.append(("Important pages", f"{failing} of {len(pages)} do not work" if failing else f"{len(pages)} OK" if all(p["ok"] for p in pages) else "not checked yet"))
+        if files:
+            rows.append(("Style and script files", f"{len(files['bad'])} of {files['files']} do not load" if files["bad"] else f"{files['files']} OK" if files["files"] else "none on this website"))
         if rec.get("form"):
             rows.append(("Contact form", rec["form"]["problem"] or "is on its page"))
         if test:
